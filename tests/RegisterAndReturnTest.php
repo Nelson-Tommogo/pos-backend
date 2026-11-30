@@ -6,6 +6,53 @@ use Illuminate\Support\Facades\DB;
 
 final class RegisterAndReturnTest extends PostgresCase
 {
+    public function testCreditTenderAndCreditReturnStayWithinOriginalReceivable(): void
+    {
+        [$admin] = $this->shop($this->platform(), 'credit-shop');
+        $branch = $this->branch($admin);
+        [$cashier] = $this->cashier($admin, $branch);
+        $cashierId = DB::table('users')->where('email', 'cashier@example.test')->value('id');
+        $product = $this->api(201, 'POST', 'products', [
+            'name' => 'Coffee', 'sku' => 'COFFEE-CREDIT', 'price_minor' => 10000, 'cost_minor' => 4000,
+        ], $admin)['id'];
+        $customer = $this->api(201, 'POST', 'customers', [
+            'name' => 'Credit buyer', 'credit_limit_minor' => 20000,
+        ], $admin)['id'];
+        $this->api(200, 'POST', 'inventory/adjustments', [
+            'branch_id' => $branch, 'product_id' => $product, 'delta' => 2, 'note' => 'Opening stock',
+        ], $admin);
+        $register = $this->api(201, 'POST', 'registers', [
+            'branch_id' => $branch, 'assigned_user_id' => $cashierId, 'name' => 'Credit till',
+        ], $admin)['id'];
+        $shift = $this->api(201, 'POST', "registers/$register/shifts", [
+            'idempotency_key' => $this->key(), 'opening_cash_minor' => 0,
+        ], $cashier)['id'];
+        $sale = $this->api(201, 'POST', 'sales/checkout', [
+            'idempotency_key' => $this->key(),
+            'branch_id' => $branch,
+            'shift_id' => $shift,
+            'customer_id' => $customer,
+            'items' => [['product_id' => $product, 'quantity' => 1]],
+            'method' => 'credit',
+        ], $cashier);
+        $this->assertSame(10000, (int) DB::table('customers')->where('id', $customer)->value('balance_minor'));
+
+        $returned = $this->api(201, 'POST', "sales/{$sale['id']}/returns", [
+            'idempotency_key' => $this->key(),
+            'shift_id' => $shift,
+            'refund_method' => 'credit',
+            'items' => [['product_id' => $product, 'quantity' => 1]],
+        ], $cashier);
+        $this->assertSame(10000, $returned['total_minor']);
+        $this->assertSame(0, (int) DB::table('customers')->where('id', $customer)->value('balance_minor'));
+        $this->api(422, 'POST', "sales/{$sale['id']}/returns", [
+            'idempotency_key' => $this->key(),
+            'shift_id' => $shift,
+            'refund_method' => 'credit',
+            'items' => [['product_id' => $product, 'quantity' => 1]],
+        ], $cashier);
+    }
+
     public function testSplitTendersReturnsAndShiftCloseoutAreAtomicAndIdempotent(): void
     {
         [$admin] = $this->shop($this->platform());

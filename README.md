@@ -7,6 +7,7 @@ See [POS architecture](docs/architecture.md) for domain boundaries, analytics de
 ## Contents
 
 - [Run locally](#run-locally)
+- [Run tests](#run-tests)
 - [First sale walkthrough](#first-sale-walkthrough)
 - [Connect Nuxt](#connect-nuxt)
 - [Roles and permissions](#roles-and-permissions)
@@ -59,6 +60,17 @@ php artisan pos:platform-admin you@example.com
 ```
 
 Set `FRONTEND_URL` to the exact Nuxt origin, such as `http://localhost:3000`. It configures CORS and the destination of account setup and password reset links. See [Email notifications](#email-notifications) for local and production delivery. Allow at least 5 MB for individual uploads in PHP and allow multipart overhead in the PHP and reverse proxy request size limits.
+
+## Run tests
+
+The integration suite uses PostgreSQL and creates/drops a uniquely named schema for each test. Create a dedicated test database, configure credentials with permission to create schemas in that database, and never point the suite at production or a database containing data you need to preserve.
+
+```bash
+createdb northstar_test
+POS_TEST_DATABASE=northstar_test composer test
+```
+
+`POS_TEST_DATABASE` must contain only letters, numbers, and underscores and end in `_test`. The tests isolate their tables in temporary schemas but will create and drop those schemas in the configured database. Clear cached Laravel configuration before running if `bootstrap/cache/config.php` exists.
 
 ## First sale walkthrough
 
@@ -158,7 +170,7 @@ Routes below are relative to `/api/v1`.
 | Inventory | `GET /inventory` accepts `branch_id`, `product_id`, and `low_stock=1`. `GET /inventory/{branch}/{product}` reads a balance. `PUT` on that route sets `reorder_level`. |
 | Movements | `GET /inventory/movements`. `POST /inventory/adjustments` takes `branch_id`, `product_id`, signed `delta`, and `note`. `POST /inventory/transfers` takes `from_branch_id`, `to_branch_id`, `product_id`, `quantity`, and optional `note`. |
 | Purchases | `GET /purchases[/{id}]`, `POST /purchases`, `PATCH /purchases/{id}`. Send `branch_id`, `supplier_id`, and `items` with `product_id`, `quantity`, and `cost_minor`. `POST /purchases/{id}/receive` receives the full order and can be retried. Received orders are locked. |
-| Registers and shifts | `GET /registers`, `POST /registers`, `PATCH /registers/{id}`, `POST /registers/{id}/shifts`, `GET /shifts/{id}`, `POST /shifts/{id}/cash-movements`, and `POST /shifts/{id}/close`. Configure a named branch register and assign a branch cashier/teller. Opening and closing are performed by its assigned user. Open, cash-movement, and close requests require an `idempotency_key` UUID. Closeout compares opening cash plus cash tenders/repayments and paid-ins, less cash refunds, payouts, and drops, against the counted amount. |
+| Registers and shifts | `GET /registers`, `POST /registers`, `PATCH /registers/{id}`, `POST /registers/{id}/shifts`, `GET /shifts/{id}`, `POST /shifts/{id}/cash-movements`, and `POST /shifts/{id}/close`. Configure a named branch register and assign a branch cashier/teller. Opening and closing are performed by its assigned user. Open, cash-movement, and close requests require an `idempotency_key` UUID. Closeout compares opening cash plus cash payments attached to the shift and paid-ins, less cash refunds, payouts, and drops, against the counted amount. Electronic tenders do not contribute to till cash. |
 | Sales, receipts, and returns | `POST /sales/checkout`, `GET /sales[/{id}]`, `GET /receipts[/{id}]`, `GET /sales/{sale}/returns`, and `POST /sales/{sale}/returns`. Checkout accepts either one `method` or `tenders` with `method`, `amount_minor`, and optional `reference`; the tender total must equal the server-calculated sale total. At branches with an active register, checkout requires that user's open `shift_id`. |
 | Returns | A return takes `idempotency_key`, open `shift_id`, `refund_method`, and `items` with original `product_id` and return `quantity`. `restock` defaults to false; set it true only for items accepted back into sellable stock. Refund methods are recorded, not initiated through M-Pesa/card providers. `refund_method: credit` reduces the original customer's current outstanding balance and cannot exceed it. Returned quantity is capped against prior returns. |
 | Credit and payments | `GET /credit-customers`, `POST /credit-customers/{customer}/repayments`, `GET /payments[/{id}]`, `POST /payments`. A repayment or manual payment takes `idempotency_key` (UUID), `branch_id`, `method`, `amount_minor`, and optional `reference` and `shift_id`. Payments are append-only. |
