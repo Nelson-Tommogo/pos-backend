@@ -39,7 +39,7 @@ composer check-platform-reqs
 test -f .env || cp .env.example .env
 ```
 
-Set `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` in `.env`. Keep `DB_CONNECTION=pgsql`. Generate the application key once per environment. Then apply the schema and start the server.
+Set `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` in `.env`. Keep `DB_CONNECTION=pgsql`; set `DB_SSLMODE=require` (or the TLS mode required by your provider) for production PostgreSQL. `CACHE_STORE=database` uses the application's PostgreSQL database for shared cache and rate-limit state; its cache tables are created by the migrations. Keep `SESSION_DRIVER=array` for the bearer-token API unless a browser-session flow is deliberately introduced. Generate the application key once per environment. Then apply the schema and start the server.
 
 ```bash
 php artisan key:generate  # Skip if APP_KEY is already set.
@@ -287,28 +287,33 @@ Use the registered shortcode, transaction type, and credentials for your Daraja 
 - Customers created manually or through import receive a welcome message when their record includes an email address.
 - To email an itemized sales receipt, send `"email_receipt": true` to `POST /sales/checkout`. Provide `customer.email` in the request or select a customer account with a saved email address. The receipt goes to the email captured on the sale. An identical checkout retry does not queue another email.
 
-For local development, keep `MAIL_MAILER=log` and `QUEUE_CONNECTION=sync`. Messages are written to `storage/logs/laravel.log`. The log contains local setup links, so use test addresses and keep the log private. In production, configure SMTP and a persistent queue.
+For local development, keep `MAIL_MAILER=log` and `QUEUE_CONNECTION=sync`. Messages are written to `storage/logs/laravel.log`. The log contains local setup links, so use test addresses and keep the log private.
 
 ```dotenv
-MAIL_MAILER=smtp
-MAIL_HOST=smtp.example.com
-MAIL_PORT=587
-MAIL_SCHEME=smtp
-MAIL_USERNAME=your-smtp-username
-MAIL_PASSWORD=your-smtp-password
+MAIL_MAILER=brevo
 MAIL_FROM_ADDRESS=pos@example.com
 MAIL_FROM_NAME="Northstar POS"
 QUEUE_CONNECTION=database
+DB_QUEUE=default
+BREVO_SMTP_HOST=smtp-relay.brevo.com
+BREVO_SMTP_PORT=587
+BREVO_SMTP_SCHEME=smtp
+BREVO_SMTP_USERNAME=your-brevo-smtp-login
+BREVO_SMTP_KEY=your-brevo-smtp-key
 ```
 
-Use the settings your SMTP provider supplies. Run the migrations to create the queue tables, then supervise a worker:
+In Brevo, use the SMTP login and SMTP key, not an API key. Verify the sender address/domain in Brevo and configure its SPF/DKIM records before sending production mail. Store the SMTP key in the VPS secret store or protected environment file; never commit it. The example app configures Laravel's `brevo` mailer to use Brevo's SMTP relay over STARTTLS on port 587. Use `BREVO_SMTP_SCHEME=smtps` with port 465 only if that is the endpoint configured for your account.
+
+Run the migrations to create the cache and queue tables, then supervise a worker:
 
 ```bash
 php artisan migrate --force
-php artisan queue:work database --queue=mail --timeout=30
+php artisan queue:work database --queue=mail,default --sleep=2 --tries=3 --timeout=30
 ```
 
 With the default PostgreSQL connection used for the database queue, new mail jobs commit with the corresponding business records. Workers retry failed jobs. Check failures with `php artisan queue:failed` and use `php artisan queue:retry <id>` after resolving the delivery issue. Restart long-running workers after deployments. SMTP delivery is asynchronous and an ambiguous provider response can result in redelivery.
+
+After updating production environment values, run `php artisan config:clear` before `php artisan config:cache`, and restart queue workers so they load the new mail settings. Never print or share the output of commands that dump resolved configuration: it may contain SMTP and database credentials.
 
 ## Deploy and operate
 
