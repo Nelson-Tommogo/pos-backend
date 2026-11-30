@@ -192,6 +192,7 @@ class SendPosEmail implements ShouldQueue
         $end = $day->addDay()->startOfDay()->utc();
         $lines = [DB::table('shops')->where('id', $this->shop)->value('name'), 'Daily operations report for '.$day->toDateString(), ''];
         $branch = $user->branch_id;
+        $currency = DB::table('shops')->where('id', $this->shop)->value('currency');
         if ($stockAuthorized) {
             $stock = DB::table('inventory')->where('shop_id', $this->shop)
                 ->when($branch !== null, fn ($query) => $query->where('branch_id', $branch))
@@ -216,8 +217,10 @@ class SendPosEmail implements ShouldQueue
             $sales = DB::table('sales')->where('shop_id', $this->shop)
                 ->when($branch !== null, fn ($query) => $query->where('branch_id', $branch))
                 ->where('created_at', '>=', $start)->where('created_at', '<', $end);
-            $lines[] = 'Sales: '.$sales->count().' receipts, '.$this->formatMoney((int) (clone $sales)->sum('total_minor'), DB::table('shops')->where('id', $this->shop)->value('currency')).'.';
+            $lines[] = 'Sales: '.$sales->count().' receipts, '.$this->formatMoney((int) (clone $sales)->sum('total_minor'), $currency).'.';
+        }
 
+        if ($stockAuthorized || $financeAuthorized) {
             $purchases = DB::table('purchases')->where('shop_id', $this->shop)
                 ->when($branch !== null, fn ($query) => $query->where('branch_id', $branch));
             $placed = (clone $purchases)->where('created_at', '>=', $start)->where('created_at', '<', $end)->count();
@@ -225,7 +228,6 @@ class SendPosEmail implements ShouldQueue
             $receivedCost = (clone $received)->crossJoin(DB::raw('LATERAL jsonb_array_elements(purchases.items) AS item'))
                 ->selectRaw("coalesce(sum((item->>'cost_minor')::bigint * (item->>'quantity')::bigint), 0)::bigint AS received_cost_minor")
                 ->first()->received_cost_minor;
-            $currency = DB::table('shops')->where('id', $this->shop)->value('currency');
             $lines[] = 'Purchases: '.$placed.' orders placed, '.$received->count().' received; received goods cost '.$this->formatMoney((int) $receivedCost, $currency).'.';
         }
 

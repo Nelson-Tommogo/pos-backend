@@ -56,7 +56,7 @@ class DirectoryController
         $image = $request->validate([
             'image' => 'required|image|mimes:jpeg,png,webp|max:5120',
         ])['image'];
-        $product = $workspace->records('products')->where('id', $id)->firstOrFail();
+        $workspace->records('products')->where('id', $id)->firstOrFail();
         $path = "products/{$workspace->shop}/{$id}/".Str::uuid().'.'.$image->extension();
         $stored = $image->storeAs(dirname($path), basename($path), 'public');
         if ($stored === false) {
@@ -64,10 +64,12 @@ class DirectoryController
         }
 
         try {
-            DB::transaction(function () use ($workspace, $id, $stored, $request): void {
-                $workspace->records('products')->where('id', $id)->lockForUpdate()->firstOrFail();
+            $previousImagePath = DB::transaction(function () use ($workspace, $id, $stored, $request): ?string {
+                $product = $workspace->records('products')->where('id', $id)->lockForUpdate()->firstOrFail();
                 $workspace->records('products')->where('id', $id)->update(['image_path' => $stored]);
                 $request->attributes->set('audit_subject_id', $id);
+
+                return $product->image_path;
             });
         } catch (\Throwable $exception) {
             if (! Storage::disk('public')->delete($stored)) {
@@ -76,7 +78,7 @@ class DirectoryController
             throw $exception;
         }
 
-        if ($product->image_path !== null && ! Storage::disk('public')->delete($product->image_path)) {
+        if ($previousImagePath !== null && ! Storage::disk('public')->delete($previousImagePath)) {
             throw new RuntimeException('The previous product image could not be removed.');
         }
 

@@ -136,6 +136,7 @@ final class InventoryNotificationsAndImagesTest extends PostgresCase
         $this->assertStringContainsString('Sales:', $messages['daily-reports@example.test']->getOriginalMessage()->getTextBody());
         $this->assertStringContainsString('Purchases:', $messages['daily-reports@example.test']->getOriginalMessage()->getTextBody());
         $this->assertStringContainsString('Current stock: 4 units', $messages['daily-stock@example.test']->getOriginalMessage()->getTextBody());
+        $this->assertStringContainsString('Purchases:', $messages['daily-stock@example.test']->getOriginalMessage()->getTextBody());
         $this->assertStringNotContainsString('Sales:', $messages['daily-stock@example.test']->getOriginalMessage()->getTextBody());
         $this->assertStringContainsString('Sales:', $messages['daily-accountant@example.test']->getOriginalMessage()->getTextBody());
         $this->assertStringNotContainsString('Current stock:', $messages['daily-accountant@example.test']->getOriginalMessage()->getTextBody());
