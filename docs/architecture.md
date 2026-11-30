@@ -118,6 +118,14 @@ Before live trading, define acceptable recovery point/time objectives with the s
 
 Reports must state currency, timezone, inclusive/exclusive boundaries, filters, and whether values are source-ledger totals or asynchronously refreshed projections. Reconcile report totals to posted sales, returns, tender, expense, and stock records. Add indexes or projections only after measuring representative workloads and publishing a freshness watermark.
 
+## Inventory alerts, reporting, and product media
+
+Inventory changes compare the locked pre-change balance and reorder level with the committed result. A transition from above to at/below threshold queues one notification; replenishment above threshold rearms the next crossing. The alert is delivered to shop administrators and stock-authorized users assigned to the affected branch, not to users who only have sales or finance access. Do not send repeatedly while a balance remains low.
+
+The scheduler queues one daily report per eligible user and business date. Delivery records make scheduler retries idempotent. Administrators receive shop-wide data; branch users receive only their branch. Stock clerks receive inventory remaining and low-stock details, accountants receive sales and purchase activity, and managers receive both. Queue workers deliver the reports asynchronously, so delivery is not a substitute for checking queue age and failures.
+
+Product images are validated JPEG, PNG, or WebP files up to 5 MB and stored under shop/product-specific paths on the VPS public disk. Database records retain only the storage path; API responses expose a URL. Require the public storage symlink and include both PostgreSQL and `storage/app/public` in backup/restore drills. Keep uploads role-gated and tenant-scoped, and use managed object storage only when a future multi-host deployment requires shared media.
+
 ## Delivery order
 
 1. Complete testable register, split-tender, return, inventory, and authorization invariants; run PostgreSQL integration and concurrency tests.

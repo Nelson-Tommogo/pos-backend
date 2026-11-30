@@ -65,7 +65,8 @@ final class InventoryNotificationsAndImagesTest extends PostgresCase
         $product = $this->api(201, 'POST', 'products', [
             'name' => 'Tea', 'sku' => 'TEA-IMAGE', 'price_minor' => 1000, 'cost_minor' => 500,
         ], $admin)['id'];
-        $file = UploadedFile::fake()->image('tea.png');
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=');
+        $file = UploadedFile::fake()->createWithContent('tea.png', $png);
 
         $uploaded = $this->api(200, 'POST', "products/$product/image", files: ['image' => $file], token: $admin);
         $this->assertStringContainsString('/storage/products/', $uploaded['image_url']);
@@ -75,7 +76,7 @@ final class InventoryNotificationsAndImagesTest extends PostgresCase
         $this->assertSame($uploaded['image_url'], $this->api(200, 'GET', "products/$product", token: $admin)['image_url']);
 
         $secondUpload = $this->api(200, 'POST', "products/$product/image", files: [
-            'image' => UploadedFile::fake()->image('replacement.webp'),
+            'image' => UploadedFile::fake()->createWithContent('replacement.png', $png),
         ], token: $admin);
         $this->assertNotSame($uploaded['image_url'], $secondUpload['image_url']);
         $this->assertCount(1, Storage::disk('public')->allFiles($imagePath));
