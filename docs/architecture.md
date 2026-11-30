@@ -1,80 +1,128 @@
 # Northstar POS architecture
 
-Northstar is an online-first, multi-shop retail system. Nuxt provides the register and back-office interfaces. Laravel exposes versioned commands and queries, with PostgreSQL as the source of truth. Start with one deployable Laravel application and keep domain boundaries in code so sales, inventory, and credit can commit together. Introduce durable background processing for operations that depend on external systems.
+## Product and operating assumptions
+
+Northstar is a multi-tenant, **online-first retail POS**. A shop can operate multiple branches, registers, and shifts. Nuxt provides register and back-office interfaces; Laravel exposes the versioned API; PostgreSQL is the authoritative business ledger. The current deployment target is a VPS, not a distributed cloud platform.
+
+The register requires a working connection to the API and PostgreSQL for checkout. It is not an offline POS: a browser cache or queued request must never be treated as a completed sale. If offline checkout becomes a product requirement, design and test a separate device-local journal, unique device operation IDs, stock/payment limits, replay ordering, and conflict resolution before enabling it.
+
+Use a **modular monolith** first. Sales, tenders, returns, inventory, customer credit, and shifts need shared PostgreSQL transactions. Keep modules separated by domain contracts and ownership, but do not split them into independently deployed services until measured scale or team boundaries justify the cost.
+
+## System context and deployment
 
 ```mermaid
 flowchart LR
-    N[Nuxt register and back office] --> A[Laravel API]
-    A --> I[Identity and tenant access]
-    A --> O[Sales and register operations]
-    A --> S[Catalog, inventory and purchasing]
-    A --> F[Payments, receivables and expenses]
-    A --> R[Analytics and reports]
-    I --> P[(PostgreSQL)]
-    O --> P
-    S --> P
-    F --> P
-    R --> P
-    P -. Future outbox .-> W[Background workers]
-    W -.-> E[Payment providers and fiscal invoicing]
-    E -. Verified events .-> A
+    U[Cashiers and managers] -->|HTTPS| RP[Reverse proxy and TLS]
+    RP --> WEB[Nuxt register and back office]
+    WEB -->|Versioned JSON API| API[Laravel modular monolith]
+    API --> PG[(PostgreSQL: business ledger)]
+    API --> CACHE[Shared cache and rate limits]
+    API --> Q[(Durable queue and outbox)]
+    WORKER[Queue workers and scheduler] --> Q
+    WORKER --> EXT[Daraja, SMTP, fiscal provider]
+    EXT -->|Authenticated callbacks| RP
+    RP --> API
+    PG --> BACKUP[Encrypted off-site backups]
+    API --> OBS[Logs, metrics, alerts]
+    WORKER --> OBS
+    PG --> OBS
 ```
 
-## Domain boundaries
+The reverse proxy terminates HTTPS and forwards only to the application. Do not expose PostgreSQL, queue administration, or debug endpoints publicly. For a single VPS, run the web process, queue worker, and scheduler under a process supervisor; keep PostgreSQL data and backups outside the application release directory. Store credentials outside source control and restrict access to deployment and backup credentials.
 
-| Domain | Implemented | Target architecture |
+For more than one web or worker process, use shared cache/rate-limit storage and a durable shared queue. PostgreSQL may remain the source of truth; size database connections across web, workers, scheduler, and administration tools, and introduce PgBouncer only after connection behavior is measured. A single VPS remains a single failure domain: document recovery objectives, monitor disk and database health, and rehearse restoring to a separate host before claiming high availability.
+
+## Domain boundaries and ownership
+
+| Domain | Current foundation | Modern POS target and invariants |
 | --- | --- | --- |
-| Identity and tenancy | Super admin shop and administrator provisioning, shop and branch roles, Sanctum, staff setup and resets, append-only business audit trail | User lifecycle, explicit branch membership if users cover multiple sites, revocable register devices, separate platform and shop privileges. |
-| Catalog and pricing | SKU, barcode, categories, variants, unit prices and costs, shop tax setting | Product families and variants, units and packaging, per-branch price lists, effective-dated tax rules, promotion eligibility and stacking, price override approval. Snapshot prices, tax, and discounts at checkout. |
-| Register and sales | Named assigned registers, one active shift per register, cash movement and till closeout, transactional checkout with split tenders, receipt snapshots, idempotent retry, partial returns capped at sold quantities with explicit refund method and opt-in restocking | Suspended carts, discounts, receipt sequences, void workflows, provider-initiated refunds. Reference original sale lines for returns and cap cumulative returned units. |
-| Inventory and purchasing | Branch stock balance, append-only movements, transfers, full PO receiving | Stock counts and variance approval, partial receiving and supplier returns, in-transit and received transfer states, reservations for asynchronous payment, inventory costing and optional lot tracking. |
-| Payments and finance | Recorded tenders, expenses, payment ledger, customer credit limits and repayments | Provider attempts and signed webhook inbox, matching to settlement batches, reversal and refund records, till reconciliation and accounting exports. Track credit by receivable and allocate repayments to invoices if aging is required. |
-| Customers and suppliers | Shop-wide directories, sale customer snapshots | Customer consent and retention controls, supplier terms, receivable and payable statements when invoice and allocation data exist. |
-| Receipts and fiscal invoicing | Receipt branding and browser printing | Fiscal invoice and credit note workflow, submission status, provider document IDs, error review and retry. Verify the applicable KRA eTIMS integration and registration requirements before deployment. [KRA eTIMS](https://www.kra.go.ke/online-services/etims) |
-| Reporting | Branch/day gross sales, returns and net sales, tender mix, cashier totals, product ranking, recorded expenses, credit flows, low-stock and category stock, restock-aware gross profit | Comparison periods, product/category returns analysis, settlement reconciliation, aged credit, inventory value, scheduled exports. |
-| Device and offline | Browser scans, browser printing, online writes | Register pairing and optional printer bridge. If offline sales become a product requirement, define device identity, queued operation IDs, offline stock/payment rules, conflict resolution and reconciliation before enabling writes. |
+| Identity and tenancy | Platform and shop administrators, branch roles, Sanctum tokens, password setup/reset, tenant-scoped queries and append-only business audit | Least-privilege permission matrix, register/device revocation, branch membership if staff work at multiple branches, retention controls, and security-event monitoring separate from business audit. |
+| Catalog, tax, and pricing | Shop products, SKU/barcode, category/variant, unit price/cost, shop currency and tax setting | Relational product/variant/unit records, effective-dated tax and price rules, controlled price overrides, discounts/promotions, and immutable checkout snapshots. A posted receipt must not change when the catalog changes. |
+| Register and shift | Named branch registers, assigned operator, one open shift per register, opening float, cash movements and closeout variance | Controlled register lifecycle, suspended carts, receipt sequencing, supervisor approval for material exceptions, and closeout of cash expected versus counted. Every till movement has an operator, reason, timestamp, and shift. |
+| Sales and returns | Atomic checkout, idempotency, single or split recorded tenders, receipt snapshots, quantity-capped returns and explicit refund records | Explicit draft/posted/void/returned lifecycle, relational immutable sale lines, discounts and tax allocations, linked credit notes, cumulative return caps, and compensation instead of editing posted financial facts. |
+| Inventory and purchasing | Branch balances, stock movements, transfers, full purchase-order receiving | Stock counts with approval, partial receipts, supplier returns, in-transit transfer states, reservation policy for asynchronous tenders, cost layers/valuation policy, and reconciliation of balances to the movement ledger. |
+| Payments and receivables | Recorded tender rows, manual payments, credit limits and repayments; subscription Daraja integration is separate | Separate retail payment attempts from posted tenders. Provider state machine, signed/deduplicated webhook inbox, timeout reconciliation, refunds/reversals, settlement matching, receivable allocation/aging, and accounting exports. A recorded M-Pesa/card tender is not proof of provider settlement. |
+| Customer and supplier | Shop-scoped directories and sale-time customer snapshot | Consent and retention policy, customer statements, supplier terms, and payable/receivable allocations when the supporting invoice ledgers exist. |
+| Fiscal documents | Browser-printable receipt data and branding | Provider-neutral fiscal invoice/credit-note adapter, durable submission state, idempotent retries, provider IDs, exception review and audit. Validate current KRA eTIMS obligations and the provider certification path before production integration. [KRA eTIMS](https://www.kra.go.ke/online-services/etims) |
+| Reporting | Date/branch sales and tenders, cashier totals, product ranking, returns, expenses, credit flows and current stock | Reconciled net sales, tax, refunds, tender and settlement variance, stock valuation, aged receivables, comparison periods, exports, and clear freshness/source definitions. |
+| Register devices | Browser camera scanning, browser printing, online API writes | Pair/revoke devices, printer health/configuration, and optional local print bridge. Device identity is separate from staff identity. Offline operation remains out of scope until designed explicitly. |
 
-Retail order APIs commonly represent line items, modifiers, taxes and adjustments separately. Northstar currently stores receipt lines as immutable JSON snapshots. Add relational sale lines alongside the snapshot when line-level returns, cost allocations or sustained analytics volume justify the migration. Preserve historical amounts when backfilling. [Square Orders API](https://developer.squareup.com/docs/orders-api/what-it-does)
+## Application modules
 
-## Transaction and integration design
+Keep the Laravel application in one deployable unit, with explicit ownership:
 
-- Derive tenant and branch access from the authenticated principal. The platform super admin provisions tenant administrators. Shop administrators have authority across their own shop and its branches. Scope lookups, writes, exports and provider events by shop. Enforce applicable tenant relationships with composite foreign keys. Restrict financial reports and PII to authorized roles.
-- Keep integer minor units for money and store currency on financial facts. Store timestamps in UTC and use a persisted branch business timezone and explicit day boundaries for closeout. Until branch timezones are introduced, reports use a request timezone with an Africa/Nairobi default.
-- Settle recorded sales atomically with inventory movements and receivables. Keep posted records immutable. Implement voids, returns and corrections with compensating rows and an original-record reference. Record the actor, reason and timestamps. Lock affected records in a consistent order and apply bounded retries to database concurrency failures.
-- Add registers and shifts before till reconciliation. At close, compare opening float plus cash inflows minus cash refunds, payouts and drops with the counted cash. Persist the count, variance, operator and approval.
-- For live tenders, store a payment attempt before calling a provider. Keep provider references and idempotency keys per attempt, authenticate inbound callbacks, deduplicate events and reconcile ambiguous results. Complete the sale against a confirmed tender and a valid reservation. Handle expiration, cancellation and refund as explicit transitions. [Stripe Payment Intents](https://docs.stripe.com/payments/payment-intents)
-- Store a durable outbox row in the same transaction as each event that must reach an external system. Workers claim committed rows and retry with backoff. Deduplicate consumers using stable event IDs, and retain failed work for operational review. Laravel after-commit dispatch is appropriate when the task must wait for a successful database commit. [Laravel queues and database transactions](https://laravel.com/docs/13.x/queues#jobs-and-database-transactions)
+- **Identity and access:** accounts, tokens, tenant/branch authorization, permission checks.
+- **Catalog and configuration:** products, units, prices, taxes, customers, suppliers, receipt settings.
+- **Register:** registers, shifts, cash movements, suspended sales, receipt numbering.
+- **Sales:** checkout orchestration and immutable receipt facts; coordinates inventory, tender allocation, and receivables in a single transaction for synchronous tenders.
+- **Inventory and procurement:** balances are projections of stock movements; purchasing and transfers post movements through domain operations, not direct quantity edits.
+- **Finance:** tenders, payment attempts, refunds, customer receivables, expenses, settlements and exports.
+- **Integrations:** Daraja, email, fiscal providers, callback inbox, outbox dispatch and reconciliation.
+- **Reporting and audit:** read models with explicit accounting definitions, business audit records, and operational telemetry.
 
-## Subscription billing
+Controllers validate and authorize at the boundary, then call domain services. Avoid embedding money, tax, stock, or payment state transitions in controllers. Keep provider clients behind interfaces and never make an external HTTP call while holding a database transaction or row lock.
 
-Subscription billing is a separate ledger from retail tenders. The platform manages plan intervals and prices, and the shop raises an invoice with a price and term snapshot. An idempotent STK submission reserves the attempt before the provider call. Daraja queries reconcile confirmed payments and atomically extend the shop subscription. Unknown submissions are held for review to avoid issuing a second prompt prematurely. The application exposes subscription status without enforcing a POS access cutoff.
+## Transactional invariants and data model
 
-## Audit trail
+1. **Tenant boundaries:** derive shop and branch scope from the authenticated actor and authorized register. Apply tenant scope to every read and write. Use composite foreign keys for tenant/branch relationships where applicable. A route identifier is never proof of access.
+2. **Posted facts are immutable:** retain sale, return, tender, stock, and audit history. Correct mistakes with linked voids, refunds, credit notes, or adjustment movements containing actor, reason, and timestamp.
+3. **Money and time:** store amounts as integer minor units with currency on the financial fact. Use decimal-free arithmetic and tested tax/discount allocation rules. Persist UTC instants; store each branch's IANA business timezone and use explicit half-open business-day boundaries for reports and shifts.
+4. **Checkout atomicity:** validate the request and price snapshot, lock inventory rows in stable product order, verify stock, post sale lines/tenders/movements/credit effects, and record audit/outbox facts in one PostgreSQL transaction. Return the committed sale only after commit. Enforce idempotency with a unique key scoped to tenant and operation; identical retries return the original result, changed payloads conflict.
+5. **Stock integrity:** movements are the ledger; quantity balances are transactionally maintained projections. Prevent negative stock unless a shop policy explicitly permits it. Reconcile balances from movements and keep purchase cost separate from sale-time cost.
+6. **Returns:** lock the original sale before checking cumulative returned quantities. Calculate line-level price and tax from the immutable original facts. Record refund disposition separately from provider execution. Restock only when explicitly accepted as sellable; capture returned cost for margin correction.
+7. **Shift integrity:** serialize shift open/close and cash operations against the shift row. Expected cash equals opening float plus cash receipts and paid-ins less cash refunds, payouts and drops. Do not count electronic tenders as till cash. A closed shift cannot accept more operations; variance must be stored and reviewable.
+8. **Asynchronous tenders:** first persist a payment attempt and idempotency key, then call the provider outside the transaction. Only a verified provider result can transition an attempt and finalize an asynchronous sale/reservation. Deduplicate callbacks by provider event/reference, authenticate them, tolerate duplicates/out-of-order delivery, and reconcile ambiguous timeouts before retrying or releasing stock.
+9. **Concurrency:** acquire locks in a documented order (shop or operation key, sale/shift, customer, then sorted inventory rows) and use bounded retries only for retryable database concurrency failures. Return explicit conflicts for stale state or reused keys with changed payloads.
 
-Laravel records successful business operations and selected account events in PostgreSQL. Each business write and its audit event share a transaction. The audit read API authorizes platform and shop administrator scopes independently. Audit metadata uses explicit fields, including actor role, subject IDs, and operation references. Uploaded contents, secrets, and full before/after snapshots stay outside the audit trail. PostgreSQL rejects ordinary updates, deletes, and truncation. Use a non-owner application role and separate schema administration privileges to preserve that boundary. Failed authentication and security monitoring belong in a separate operational stream.
+Prefer relational sale and return line tables for core quantities and monetary facts; JSON is appropriate for bounded, immutable presentation snapshots or provider payloads after secret/PII filtering. Do not make JSON snapshots the only source for frequently queried accounting dimensions. Migrate existing receipt snapshots additively, verify every backfilled amount against the original, then switch reads/writes before retiring the legacy representation.
+
+## Provider and background-work contract
+
+Keep retail tenders separate from subscription billing. Subscription M-Pesa prompts do not constitute retail payment processing. For each provider integration, define the state machine, authentication/signature scheme, idempotency key scope, provider reference uniqueness, timeout policy, callback inbox, reconciliation job, refund behavior, and operator exception workflow before enabling live money movement.
+
+Write an outbox event in the same PostgreSQL transaction as the business change. Workers claim durable work, retry with bounded exponential backoff, and expose terminal failures for review. Consumers must be idempotent. Laravel after-commit dispatch can wake a worker, but a database outbox is the recovery mechanism if dispatch or the VPS fails after commit. Do not promise exactly-once delivery; design for at-least-once delivery with deduplication.
+
+## Security, audit, and privacy
+
+- Require HTTPS, secure proxy headers, strict production configuration, and narrowly allowed frontend origins. Keep debug and exception details disabled in production.
+- Use least-privilege PostgreSQL roles: separate migration/schema ownership from runtime access. Restrict network access and apply connection, statement, and idle-transaction limits.
+- Enforce authorization server-side on each resource and mutation; rate-limit authentication, callbacks, imports, and expensive reports. Use shared limiter/cache storage in multi-process or multi-host deployments.
+- Keep secrets, bearer tokens, passwords, full card data, and raw provider credentials out of logs, audit metadata, and backups shared outside the operator boundary. Apply least-privilege access, encryption in transit/at rest where supported, retention, and restore-access controls to PII and backups.
+- Commit business audit events with the mutation, recording actor, role, subject, branch, action, and minimal safe details. Audit is not a substitute for application/security logs, metrics, alerts, or PostgreSQL logs. Restrict audit-table ownership so the runtime role cannot alter its append-only controls.
+
+## Operations and service objectives
+
+Before live trading, define acceptable recovery point/time objectives with the shop owner. At minimum:
+
+- Schedule encrypted PostgreSQL backups off the VPS, retain multiple recovery points, and rehearse point-in-time or full restore to a separate instance.
+- Supervise and restart web, queue, and scheduler processes. Deploy migrations as a controlled release step; check readiness after deployment and restart long-lived workers.
+- Monitor API latency/error rate, checkout conflicts/failures, PostgreSQL connections/locks/disk/replication if present, queue age/failures, backup age, and provider/fiscal reconciliation exceptions. Alert a human on actionable failures.
+- Keep an authenticated liveness endpoint and a readiness check that verifies required dependencies without leaking credentials or database details.
+- Document incident response for payment ambiguity, missing receipts, stock mismatch, failed fiscal submission, lost VPS, compromised credentials, and restore/failover.
+- Load-test representative branch and shop reports before adding projections. If a single PostgreSQL primary becomes the bottleneck, use measurements to choose indexes, query changes, connection pooling, read replicas, or asynchronous projections.
 
 ## Analytics contract
 
-`GET /api/v1/analytics`, `GET /api/v1/reports`, and `GET /api/v1/dashboard` expose the same finance-authorized dataset. Filter by inclusive local dates or an exact half-open timestamp range, reporting timezone, and authorized branch. Sales and their tenders can also be filtered by salesperson, customer, product, and payment method. Product filters select whole receipts. Customer filters also scope repayments. Sales and payments use UTC instants mapped to local day boundaries. Expenses use their recorded business date. Inventory metrics describe current stock, independent of the date range.
+`GET /api/v1/analytics`, `/reports`, and `/dashboard` currently share one finance-authorized response. Maintain explicit definitions:
 
 | Metric | Definition |
 | --- | --- |
-| Sales and average receipt | Sum and rounded average of completed receipt totals including tax. |
-| Sales excluding tax and tax | Sum of the receipt subtotals and recorded tax respectively. |
-| Estimated cost and gross profit | Sale-time unit cost multiplied by quantity. Gross profit is pre-tax sales minus estimated cost. |
-| Credit sales and repayments | Separate sums of credit sale tenders and posted repayments. Credit tender is included in the sales payment mix. |
-| Purchases | Orders placed by creation date, orders received by receipt date, and received quantities multiplied by the purchase order unit costs. |
-| Recorded expenses | Expense amounts with an incurred date in the requested period. |
-| Top products | Top 20 products by pre-tax line revenue with units sold. Historical sale lines provide the quantities and amounts. |
-| Cashier and daily sales | Completed receipts grouped by operator or by reporting day and branch. |
-| Current inventory | Quantity by product category and count of configured branch/product balances at or below their reorder threshold. The low-stock list includes up to 50 balances. |
+| Gross sales | Posted sale totals including tax, before returns. |
+| Returns | Posted return totals, tax, quantities, and refund method in the return's business period. |
+| Net sales | Gross sales less posted returns; do not silently net provider settlement timing into sales. |
+| Gross profit estimate | Pre-tax sales less sale-time cost, adjusted for returned pre-tax value and cost only for explicitly restocked items. |
+| Tender mix | Posted sale tender allocations by method. Credit tender is a receivable, not cash collected. |
+| Till cash | Shift opening float plus cash tender/repayment receipts and paid-ins less cash refunds, payouts, and drops. |
+| Provider settlement | Reconciled provider/bank settlement facts and fees, reported separately from tender totals. |
+| Current stock | Current branch balance and low-stock threshold, independent of the report's sales period. |
 
-The report runs in one PostgreSQL repeatable-read transaction so its sections see a consistent snapshot. Benchmark representative shop-wide and branch queries before introducing projections. If the reporting workload warrants it, add indexed daily facts by shop, branch, currency, date and product or tender. Refresh them from committed events, publish a freshness watermark, and reconcile projections against source totals. Add explicit refund, discount and net-sales metrics when their underlying ledgers exist. [PostgreSQL transaction isolation](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-REPEATABLE-READ)
+Reports must state currency, timezone, inclusive/exclusive boundaries, filters, and whether values are source-ledger totals or asynchronously refreshed projections. Reconcile report totals to posted sales, returns, tender, expense, and stock records. Add indexes or projections only after measuring representative workloads and publishing a freshness watermark.
 
-## Delivery order and operational checks
+## Delivery order
 
-1. Wire Nuxt to the existing API, keep a stable checkout UUID across retries, load initial branch and catalog data, and verify receipt printing.
-2. Extend register operations with assignment history and closeout approvals. Add suspended carts, discounts, void workflows, and provider-initiated refunds. Test simultaneous checkouts competing for the same stock, retry behavior, cross-shop and cross-branch denial, and ledger reconciliation.
-3. Add asynchronous provider and fiscal workflows. Verify duplicate and out-of-order callbacks, interrupted payments, timeout reconciliation, refunds and fiscal credit notes in provider sandboxes.
-4. Extend purchasing, inventory costing, receivable allocations and analytics as operational requirements are confirmed. Reconcile reports to posted business records and test local midnight and empty periods.
-5. Deploy over HTTPS with protected application and provider secrets, shared rate-limit storage, scheduled PostgreSQL backups and restore rehearsals. Alert on checkout errors, failed jobs, stale fiscal submissions and reconciliation exceptions. Track query latency and database lock waits as transaction volume grows.
+1. Complete testable register, split-tender, return, inventory, and authorization invariants; run PostgreSQL integration and concurrency tests.
+2. Replace JSON-only line accounting with relational sale/return lines through a verified additive migration; add receipt numbering, discounts, supervisor approvals, and voids.
+3. Add asynchronous retail payment attempts, authenticated callback inbox, settlement matching, and provider refunds. Keep all provider work sandboxed until failure/retry/reconciliation cases pass.
+4. Add stock counts, partial purchasing/receiving, supplier returns, inventory valuation, receivable allocations/aging, and reconciled report dimensions.
+5. Wire Nuxt register and back-office workflows to the API, use stable idempotency keys, verify physical receipt printing, and run accessibility/device testing.
+6. Harden and rehearse VPS release, queue supervision, secret handling, backup/restore, monitoring, and incident response. Enable fiscal integration only after provider and regulatory requirements are confirmed.
