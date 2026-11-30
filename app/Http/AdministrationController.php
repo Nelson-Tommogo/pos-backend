@@ -122,6 +122,10 @@ class AdministrationController
             throw ValidationException::withMessages(['role' => 'You cannot remove your own administrator role.']);
         }
         $data['branch_id'] = $role === 'administrator' ? null : $branch;
+        if ($user !== null && DB::table('registers')->where('shop_id', $workspace->shop)->where('assigned_user_id', $user->id)->exists()
+            && ((int) $data['branch_id'] !== (int) $user->branch_id || ! in_array($role, Workspace::SALES, true))) {
+            throw ValidationException::withMessages(['role' => 'Reassign registers before changing this user\'s branch or role.']);
+        }
 
         if ($user === null) {
             $user = User::create($data + ['shop_id' => $workspace->shop]);

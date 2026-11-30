@@ -1,0 +1,233 @@
+<?php
+
+namespace App\Http;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class ReturnsController
+{
+    public function index(Workspace $workspace, int $sale)
+    {
+        $workspace->authorize(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
+        $workspace->operations('sales')->where('id', $sale)->firstOrFail();
+
+        return $workspace->operations('sale_returns')->where('sale_id', $sale)->orderByDesc('id')->paginate(50)
+            ->through(fn (object $return) => $this->details($workspace, $return));
+    }
+
+    public function create(Request $request, Workspace $workspace, InventoryController $inventory, int $sale)
+    {
+        $workspace->authorize(Workspace::SALES);
+        $data = $request->validate([
+            'idempotency_key' => 'required|uuid',
+            'shift_id' => ['required', 'integer', $workspace->exists('register_shifts')],
+            'refund_method' => 'required|in:cash,mpesa,card,bank_transfer,credit',
+            'reference' => 'nullable|string|max:160',
+            'restock' => 'sometimes|boolean',
+            'note' => 'nullable|string|max:255',
+            'items' => 'required|array|list|min:1|max:100',
+            'items.*' => 'required|array:product_id,quantity',
+            'items.*.product_id' => 'required|integer|distinct',
+            'items.*.quantity' => 'required|integer|between:1,10000',
+        ]);
+        usort($data['items'], fn (array $a, array $b) => $a['product_id'] <=> $b['product_id']);
+        $data['items'] = array_map(fn (array $item) => [
+            'product_id' => (int) $item['product_id'],
+            'quantity' => (int) $item['quantity'],
+        ], $data['items']);
+        $hash = hash('sha256', json_encode([
+            (int) $sale,
+            (int) $data['shift_id'],
+            $data['refund_method'],
+            $data['reference'] ?? null,
+            (bool) ($data['restock'] ?? false),
+            $data['note'] ?? null,
+            $data['items'],
+        ], JSON_THROW_ON_ERROR));
+
+        return DB::transaction(function () use ($request, $workspace, $inventory, $sale, $data, $hash) {
+            DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->first();
+            $existing = $workspace->records('sale_returns')->where('idempotency_key', $data['idempotency_key'])->first();
+            if ($existing !== null) {
+                abort_unless(
+                    (int) $existing->user_id === (int) $workspace->user->id && hash_equals($existing->request_hash, $hash),
+                    409,
+                    'The return key is already in use.',
+                );
+                $request->attributes->set('audit_replay', true);
+
+                return response()->json($this->details($workspace, $existing));
+            }
+
+            $saleRecord = $workspace->operations('sales')->where('id', $sale)->lockForUpdate()->firstOrFail();
+            $shift = $workspace->operations('register_shifts')->where('id', $data['shift_id'])->lockForUpdate()->firstOrFail();
+            abort_if(
+                $shift->closed_at !== null || (int) $shift->branch_id !== (int) $saleRecord->branch_id
+                    || (int) $shift->user_id !== (int) $workspace->user->id,
+                409,
+                'The shift is not open for this user and sale branch.',
+            );
+            $originalItems = collect(json_decode($saleRecord->items, true))->keyBy('product_id');
+            $alreadyReturned = DB::table('sale_return_items')
+                ->where('shop_id', $workspace->shop)->where('sale_id', $saleRecord->id)
+                ->select('product_id')->selectRaw('sum(quantity)::integer AS quantity')
+                ->groupBy('product_id')->get()->keyBy('product_id');
+            $requestedSubtotal = 0;
+            $fullyReturned = true;
+            $lines = [];
+            foreach ($data['items'] as $item) {
+                $original = $originalItems->get($item['product_id']);
+                if ($original === null) {
+                    throw ValidationException::withMessages(['items' => 'A returned product was not on the original sale.']);
+                }
+                $returnedQuantity = (int) ($alreadyReturned->get($item['product_id'])->quantity ?? 0);
+                $remaining = $original['quantity'] - $returnedQuantity;
+                if ($item['quantity'] > $remaining) {
+                    throw ValidationException::withMessages([
+                        'items' => "The return exceeds the remaining quantity for product {$item['product_id']}.",
+                    ]);
+                }
+                $lineSubtotal = (int) $original['price_minor'] * $item['quantity'];
+                $requestedSubtotal += $lineSubtotal;
+                $lines[] = $item + [
+                    'unit_price_minor' => (int) $original['price_minor'],
+                    'subtotal_minor' => $lineSubtotal,
+                ];
+                if ($item['quantity'] < $remaining) {
+                    $fullyReturned = false;
+                }
+            }
+            foreach ($originalItems as $productId => $original) {
+                $wasReturned = (int) ($alreadyReturned->get($productId)->quantity ?? 0);
+                $requested = collect($data['items'])->firstWhere('product_id', (int) $productId)['quantity'] ?? 0;
+                if ($wasReturned + $requested < $original['quantity']) {
+                    $fullyReturned = false;
+                    break;
+                }
+            }
+            $previousTax = (int) DB::table('sale_returns')->where('shop_id', $workspace->shop)
+                ->where('sale_id', $saleRecord->id)->sum('tax_minor');
+            $tax = $fullyReturned
+                ? (int) $saleRecord->tax_minor - $previousTax
+                : min(
+                    (int) $saleRecord->tax_minor - $previousTax,
+                    intdiv($requestedSubtotal, 10000) * $saleRecord->tax_bps
+                        + intdiv(($requestedSubtotal % 10000) * $saleRecord->tax_bps + 5000, 10000),
+                );
+            $this->allocateTax($lines, $tax, $saleRecord->tax_bps);
+            $total = $requestedSubtotal + $tax;
+            if ($data['refund_method'] === 'cash' && $total > ShiftCashBalance::expected($workspace, $shift)) {
+                throw ValidationException::withMessages(['refund_method' => 'The cash refund exceeds the available till balance.']);
+            }
+            if ($data['refund_method'] === 'credit') {
+                if ($saleRecord->customer_id === null) {
+                    throw ValidationException::withMessages(['refund_method' => 'A credit refund requires a customer account on the original sale.']);
+                }
+                $creditTenderAmount = (int) $workspace->operations('payments')->where('sale_id', $saleRecord->id)
+                    ->where('method', 'credit')->sum('amount_minor');
+                $priorCreditRefunds = (int) $workspace->operations('sale_returns')->where('sale_id', $saleRecord->id)
+                    ->where('refund_method', 'credit')->sum('total_minor');
+                if ($total > $creditTenderAmount - $priorCreditRefunds) {
+                    throw ValidationException::withMessages(['refund_method' => 'The credit refund exceeds the original sale credit balance.']);
+                }
+                $customer = $workspace->records('customers')->where('id', $saleRecord->customer_id)->lockForUpdate()->firstOrFail();
+                if ($total > $customer->balance_minor) {
+                    throw ValidationException::withMessages(['refund_method' => 'The credit refund exceeds the current outstanding balance.']);
+                }
+                $workspace->records('customers')->where('id', $customer->id)->decrement('balance_minor', $total);
+            }
+
+            $returnId = DB::table('sale_returns')->insertGetId([
+                'shop_id' => $workspace->shop,
+                'branch_id' => $saleRecord->branch_id,
+                'sale_id' => $saleRecord->id,
+                'user_id' => $workspace->user->id,
+                'shift_id' => $shift->id,
+                'idempotency_key' => $data['idempotency_key'],
+                'request_hash' => $hash,
+                'subtotal_minor' => $requestedSubtotal,
+                'tax_minor' => $tax,
+                'total_minor' => $total,
+                'refund_method' => $data['refund_method'],
+                'reference' => $data['reference'] ?? null,
+                'restocked' => $data['restock'] ?? false,
+                'note' => $data['note'] ?? null,
+            ]);
+            foreach ($lines as $line) {
+                DB::table('sale_return_items')->insert([
+                    'shop_id' => $workspace->shop,
+                    'branch_id' => $saleRecord->branch_id,
+                    'return_id' => $returnId,
+                    'sale_id' => $saleRecord->id,
+                    'product_id' => $line['product_id'],
+                    'quantity' => $line['quantity'],
+                    'unit_price_minor' => $line['unit_price_minor'],
+                    'unit_cost_minor' => (int) $originalItems->get($line['product_id'])['cost_minor'],
+                    'subtotal_minor' => $line['subtotal_minor'],
+                    'tax_minor' => $line['tax_minor'],
+                ]);
+                if ($data['restock'] ?? false) {
+                    $inventory->move(
+                        $workspace,
+                        $saleRecord->branch_id,
+                        $line['product_id'],
+                        $line['quantity'],
+                        'return',
+                        $returnId,
+                        $data['note'] ?? 'Returned goods accepted into sellable stock',
+                    );
+                }
+            }
+            $request->attributes->set('audit_subject_id', $returnId);
+            $request->attributes->set('audit_branch_id', $saleRecord->branch_id);
+            $request->attributes->set('audit_details', [
+                'sale_id' => $saleRecord->id,
+                'total_minor' => $total,
+                'refund_method' => $data['refund_method'],
+                'restocked' => (bool) ($data['restock'] ?? false),
+            ]);
+
+            return response()->json($this->details(
+                $workspace,
+                $workspace->operations('sale_returns')->where('id', $returnId)->firstOrFail(),
+            ), 201);
+        }, 3);
+    }
+
+    private function allocateTax(array &$lines, int $tax, int $taxBps): void
+    {
+        $allocated = 0;
+        foreach ($lines as &$line) {
+            $base = intdiv($line['subtotal_minor'], 10000) * $taxBps
+                + intdiv(($line['subtotal_minor'] % 10000) * $taxBps + 5000, 10000);
+            $line['tax_minor'] = $base;
+            $allocated += $line['tax_minor'];
+        }
+        unset($line);
+        $difference = $tax - $allocated;
+        $index = 0;
+        while ($difference > 0) {
+            $lines[$index++ % count($lines)]['tax_minor']++;
+            $difference--;
+        }
+        $index = 0;
+        while ($difference < 0) {
+            $lineIndex = $index++ % count($lines);
+            if ($lines[$lineIndex]['tax_minor'] > 0) {
+                $lines[$lineIndex]['tax_minor']--;
+                $difference++;
+            }
+        }
+    }
+
+    private function details(Workspace $workspace, object $return): object
+    {
+        unset($return->request_hash, $return->idempotency_key);
+        $return->items = DB::table('sale_return_items')->where('shop_id', $workspace->shop)
+            ->where('return_id', $return->id)->orderBy('id')->get();
+
+        return $return;
+    }
+}

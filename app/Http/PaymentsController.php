@@ -29,6 +29,7 @@ class PaymentsController
         $workspace->authorize($customer === null ? Workspace::FINANCE : ['administrator']);
         $data = $request->validate([
             'branch_id' => 'required|integer',
+            'shift_id' => ['sometimes', 'required', 'integer', $workspace->exists('register_shifts')],
             'idempotency_key' => 'required|uuid',
             'method' => ['required', Rule::in(Workspace::METHODS)],
             'amount_minor' => 'required|integer|between:1,100000000000',
@@ -41,14 +42,26 @@ class PaymentsController
             $existing = $workspace->records('payments')->where('idempotency_key', $data['idempotency_key'])->first();
             if ($existing !== null) {
                 abort_unless(
-                    $existing->branch_id === $branch && $existing->user_id === $workspace->user->id
-                        && $existing->customer_id === $customer && $existing->method === $data['method']
-                        && $existing->amount_minor === (int) $data['amount_minor'] && $existing->reference === ($data['reference'] ?? null),
+                    (int) $existing->branch_id === $branch && (int) $existing->user_id === (int) $workspace->user->id
+                        && ($existing->customer_id === null ? null : (int) $existing->customer_id) === $customer
+                        && $existing->method === $data['method']
+                        && $existing->amount_minor === (int) $data['amount_minor'] && $existing->reference === ($data['reference'] ?? null)
+                        && ($existing->shift_id === null ? null : (int) $existing->shift_id) === (isset($data['shift_id']) ? (int) $data['shift_id'] : null),
                     409,
                     'The payment key is already in use.',
                 );
 
                 return response()->json($existing);
+            }
+            $shift = null;
+            if (isset($data['shift_id'])) {
+                $shift = $workspace->operations('register_shifts')->where('id', $data['shift_id'])->lockForUpdate()->firstOrFail();
+                abort_if(
+                    $shift->closed_at !== null || (int) $shift->branch_id !== $branch
+                        || (int) $shift->user_id !== (int) $workspace->user->id,
+                    409,
+                    'The shift is not open for this user and branch.',
+                );
             }
 
             if ($customer !== null) {
@@ -62,19 +75,21 @@ class PaymentsController
             $id = $this->record(
                 $workspace, $branch, $customer === null ? 'manual' : 'repayment',
                 $data['method'], $data['amount_minor'], $data['reference'] ?? null, $customer, key: $data['idempotency_key'],
+                shift: $shift?->id,
             );
 
             return response()->json($workspace->operations('payments')->where('id', $id)->firstOrFail(), 201);
         }, 3);
     }
 
-    public function record(Workspace $workspace, int $branch, string $kind, string $method, int $amount, ?string $reference, ?int $customer = null, ?int $sale = null, ?string $key = null): int
+    public function record(Workspace $workspace, int $branch, string $kind, string $method, int $amount, ?string $reference, ?int $customer = null, ?int $sale = null, ?string $key = null, ?int $shift = null): int
     {
         return DB::table('payments')->insertGetId([
             'shop_id' => $workspace->shop,
             'branch_id' => $branch,
             'user_id' => $workspace->user->id,
             'sale_id' => $sale,
+            'shift_id' => $shift,
             'idempotency_key' => $key,
             'customer_id' => $customer,
             'kind' => $kind,

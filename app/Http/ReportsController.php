@@ -44,23 +44,36 @@ class ReportsController
         $expenses = $workspace->operations('expenses')->whereBetween('incurred_on', [$from, $to]);
         $inventory = $workspace->operations('inventory');
         $purchases = $workspace->operations('purchases');
+        $returnSales = $workspace->operations('sales');
         foreach ([$sales, $payments, $inventory, $expenses, $purchases] as $query) {
             if ($branch !== null) {
                 $query->where('branch_id', $branch);
             }
+        }
+        if ($branch !== null) {
+            $returnSales->where('branch_id', $branch);
         }
         foreach ([$sales, $payments] as $query) {
             $query->where('created_at', '>=', $range[0])->where('created_at', '<', $range[1]);
         }
 
         SaleFilters::apply($sales, $data, $workspace);
+        SaleFilters::apply($returnSales, $data, $workspace);
         $salePayments = (clone $payments)->where('kind', 'sale')->whereIn('sale_id', (clone $sales)->select('id'));
         $repayments = $payments->where('kind', 'repayment');
         if (isset($data['customer_id'])) {
             $repayments->where('customer_id', $data['customer_id']);
         }
+        $returns = $workspace->operations('sale_returns')
+            ->where('created_at', '>=', $range[0])->where('created_at', '<', $range[1])
+            ->whereIn('sale_id', (clone $returnSales)->select('id'));
+        if (isset($data['product_id'])) {
+            $returns->whereExists(DB::table('sale_return_items')->selectRaw('1')
+                ->whereColumn('sale_return_items.return_id', 'sale_returns.id')
+                ->where('sale_return_items.product_id', $data['product_id']));
+        }
 
-        return DB::transaction(function () use ($workspace, $sales, $salePayments, $repayments, $inventory, $expenses, $purchases, $zone, $from, $to, $range): array {
+        return DB::transaction(function () use ($workspace, $sales, $salePayments, $repayments, $returns, $inventory, $expenses, $purchases, $zone, $from, $to, $range): array {
             DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
             $totals = (clone $sales)->selectRaw('count(*) AS sale_count, coalesce(sum(total_minor), 0)::bigint AS sales_minor, coalesce(round(avg(total_minor)), 0)::bigint AS average_minor')->first();
             $lines = (clone $sales)->crossJoin(DB::raw('LATERAL jsonb_array_elements(items) AS line'));
@@ -69,6 +82,19 @@ class ReportsController
                 ->value('cost_minor');
             $subtotal = (int) (clone $sales)->sum('subtotal_minor');
             $tax = (int) (clone $sales)->sum('tax_minor');
+            $returnSummary = (clone $returns)->selectRaw(
+                'count(*)::integer AS return_count, coalesce(sum(subtotal_minor), 0)::bigint AS subtotal_minor, coalesce(sum(tax_minor), 0)::bigint AS tax_minor, coalesce(sum(total_minor), 0)::bigint AS total_minor',
+            )->first();
+            $restockedReturnCost = (int) DB::table('sale_return_items')
+                ->join('sale_returns', function ($join): void {
+                    $join->on('sale_returns.id', '=', 'sale_return_items.return_id')
+                        ->on('sale_returns.shop_id', '=', 'sale_return_items.shop_id');
+                })
+                ->where('sale_return_items.shop_id', $workspace->shop)
+                ->whereIn('sale_returns.id', (clone $returns)->where('restocked', true)->select('id'))
+                ->selectRaw('coalesce(sum(sale_return_items.quantity * sale_return_items.unit_cost_minor), 0)::bigint AS cost_minor')
+                ->value('cost_minor');
+            $costAfterRestockedReturns = $cost - $restockedReturnCost;
             $purchaseSummary = $purchases
                 ->crossJoin(DB::raw('LATERAL jsonb_array_elements(purchases.items) AS item'))
                 ->selectRaw(
@@ -93,12 +119,17 @@ class ReportsController
                 'timezone' => $zone,
                 'currency' => $workspace->settings()->currency,
                 'totals' => $totals,
+                'returns' => $returnSummary,
+                'net_sales_minor' => (int) $totals->sales_minor - (int) $returnSummary->total_minor,
                 'purchases' => $purchaseSummary,
-                'gross_profit_minor' => $subtotal - $cost,
+                'gross_profit_minor' => $subtotal - (int) $returnSummary->subtotal_minor - $costAfterRestockedReturns,
                 'financial_summary' => [
                     'sales_excluding_tax_minor' => $subtotal,
                     'tax_minor' => $tax,
-                    'estimated_cost_minor' => $cost,
+                    'returned_excluding_tax_minor' => (int) $returnSummary->subtotal_minor,
+                    'returned_tax_minor' => (int) $returnSummary->tax_minor,
+                    'credit_returns_minor' => (int) (clone $returns)->where('refund_method', 'credit')->sum('total_minor'),
+                    'estimated_cost_minor' => $costAfterRestockedReturns,
                     'recorded_expenses_minor' => (int) $expenses->sum('amount_minor'),
                     'credit_sales_minor' => (int) (clone $salePayments)->where('method', 'credit')->sum('amount_minor'),
                     'credit_repayments_minor' => (int) $repayments->sum('amount_minor'),
@@ -109,6 +140,8 @@ class ReportsController
                 'daily_sales' => (clone $sales)->selectRaw('(created_at AT TIME ZONE ?)::date AS day, branch_id, sum(total_minor)::bigint AS total_minor', [$zone])
                     ->groupByRaw('1, branch_id')->orderBy('day')->orderBy('branch_id')->get(),
                 'payment_mix' => $salePayments->selectRaw('method, sum(amount_minor)::bigint AS total_minor')->groupBy('method')->orderBy('method')->get(),
+                'refund_mix' => (clone $returns)->selectRaw('refund_method AS method, sum(total_minor)::bigint AS total_minor')
+                    ->groupBy('refund_method')->orderBy('refund_method')->get(),
                 'cashiers' => (clone $sales)->selectRaw('user_id, count(*) AS sale_count, sum(total_minor)::bigint AS total_minor')
                     ->groupBy('user_id')->orderBy('user_id')->get(),
                 'low_stock_count' => (clone $low)->count(),

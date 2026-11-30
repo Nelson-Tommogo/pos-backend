@@ -9,13 +9,15 @@ use App\Http\ImportController;
 use App\Http\InventoryController;
 use App\Http\PaymentsController;
 use App\Http\PurchasesController;
+use App\Http\RegisterController;
 use App\Http\ReportsController;
+use App\Http\ReturnsController;
 use App\Http\SalesController;
 use App\Http\SubscriptionController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-foreach (['id', 'shop', 'customer', 'invoice', 'attempt', 'branch', 'product'] as $parameter) {
+foreach (['id', 'shop', 'customer', 'invoice', 'attempt', 'branch', 'product', 'register', 'sale', 'shift'] as $parameter) {
     Route::pattern($parameter, '[0-9]{1,18}');
 }
 
@@ -56,12 +58,22 @@ Route::prefix('v1')->group(function (): void {
         Route::post('inventory/adjustments', [InventoryController::class, 'adjust'])->middleware(AuditMutation::class.':inventory.adjust,product');
         Route::post('inventory/transfers', [InventoryController::class, 'transfer'])->middleware(AuditMutation::class.':inventory.transfer,product');
 
+        Route::get('registers', [RegisterController::class, 'index']);
+        Route::post('registers', [RegisterController::class, 'create'])->middleware(AuditMutation::class.':register.create,register');
+        Route::patch('registers/{register}', [RegisterController::class, 'update'])->middleware(AuditMutation::class.':register.update,register');
+        Route::post('registers/{register}/shifts', [RegisterController::class, 'open'])->middleware(AuditMutation::class.':shift.open,register_shift');
+        Route::get('shifts/{shift}', [RegisterController::class, 'show']);
+        Route::post('shifts/{shift}/cash-movements', [RegisterController::class, 'movements'])->middleware(AuditMutation::class.':shift.cash_movement,shift_cash_movement');
+        Route::post('shifts/{shift}/close', [RegisterController::class, 'close'])->middleware(AuditMutation::class.':shift.close,register_shift');
+
         Route::get('purchases/{id?}', [PurchasesController::class, 'index']);
         Route::post('purchases', [PurchasesController::class, 'save'])->middleware(AuditMutation::class.':purchase.create,purchase');
         Route::patch('purchases/{id}', [PurchasesController::class, 'save'])->middleware(AuditMutation::class.':purchase.update,purchase');
         Route::post('purchases/{id}/receive', [PurchasesController::class, 'receive'])->middleware(AuditMutation::class.':purchase.receive,purchase');
 
         Route::post('sales/checkout', [SalesController::class, 'checkout'])->middleware(AuditMutation::class.':sale.checkout,sale');
+        Route::get('sales/{sale}/returns', [ReturnsController::class, 'index']);
+        Route::post('sales/{sale}/returns', [ReturnsController::class, 'create'])->middleware(AuditMutation::class.':sale.return,sale_return');
         Route::get('sales/{id?}', [SalesController::class, 'index']);
         Route::get('receipts/{id?}', [SalesController::class, 'index']);
         Route::get('payments/{id?}', [PaymentsController::class, 'index']);

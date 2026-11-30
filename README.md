@@ -2,7 +2,7 @@
 
 Laravel 13 and PostgreSQL REST API for the Northstar Nuxt point-of-sale workspace. The API persists shops, users, catalog and directory records, stock, purchases, expenses, receipts, payments, and credit accounts. A super admin, represented by the API role `platform_admin`, provisions shops and their administrators.
 
-See [POS architecture](docs/architecture.md) for domain boundaries, analytics definitions, and the roadmap for register shifts, returns, and provider integrations.
+See [POS architecture](docs/architecture.md) for domain boundaries, analytics definitions, and the remaining delivery roadmap.
 
 ## Contents
 
@@ -89,15 +89,28 @@ BRANCH_ID=$(curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/branches" \
   -d '{"name":"Main Branch"}' | jq -er '.id')
 PRODUCT_ID=$(curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/products" \
   -d '{"name":"Tea","sku":"TEA-001","barcode":"0012345","price_minor":15000,"cost_minor":9000}' | jq -er '.id')
+CASHIER_ID=$(curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/users" \
+  -d "$(jq -n --arg email "cashier-${STAMP}@example.com" --arg password "$ADMIN_PASSWORD" \
+    --argjson branch "$BRANCH_ID" \
+    '{name:"Register Cashier",email:$email,password:$password,role:"cashier",branch_id:$branch}')" | jq -er '.id')
+CASHIER_TOKEN=$(curl -fsS "${JSON[@]}" "$API/auth/login" \
+  -d "$(jq -n --arg email "cashier-${STAMP}@example.com" --arg password "$ADMIN_PASSWORD" \
+    '{email:$email,password:$password}')" | jq -er '.token')
+REGISTER_ID=$(curl -fsS "${JSON[@]}" -H "Authorization: Bearer $ADMIN_TOKEN" "$API/registers" \
+  -d "$(jq -n --argjson branch "$BRANCH_ID" --argjson user "$CASHIER_ID" \
+    '{branch_id:$branch,assigned_user_id:$user,name:"Main till"}')" | jq -er '.id')
+SHIFT_ID=$(curl -fsS "${JSON[@]}" -H "Authorization: Bearer $CASHIER_TOKEN" "$API/registers/$REGISTER_ID/shifts" \
+  -d "$(jq -n --arg key "$(php -r 'require "vendor/autoload.php"; echo Illuminate\Support\Str::uuid();')" \
+    '{idempotency_key:$key,opening_cash_minor:0}')" | jq -er '.id')
 
 curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/inventory/adjustments" \
   -d "$(jq -n --argjson branch "$BRANCH_ID" --argjson product "$PRODUCT_ID" \
     '{branch_id:$branch,product_id:$product,delta:10,note:"Opening count"}')" | jq
 
 CHECKOUT_KEY=$(php -r 'require "vendor/autoload.php"; echo Illuminate\Support\Str::uuid();')
-SALE_ID=$(curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/sales/checkout" \
-  -d "$(jq -n --arg key "$CHECKOUT_KEY" --argjson branch "$BRANCH_ID" --argjson product "$PRODUCT_ID" \
-    '{idempotency_key:$key,branch_id:$branch,items:[{product_id:$product,quantity:2}],method:"cash"}')" | jq -er '.id')
+SALE_ID=$(curl -fsS "${JSON[@]}" -H "Authorization: Bearer $CASHIER_TOKEN" "$API/sales/checkout" \
+  -d "$(jq -n --arg key "$CHECKOUT_KEY" --argjson branch "$BRANCH_ID" --argjson shift "$SHIFT_ID" --argjson product "$PRODUCT_ID" \
+    '{idempotency_key:$key,branch_id:$branch,shift_id:$shift,items:[{product_id:$product,quantity:2}],method:"cash"}')" | jq -er '.id')
 
 curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/receipts/$SALE_ID" | jq
 curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/analytics?branch_id=$BRANCH_ID" | jq
@@ -145,8 +158,10 @@ Routes below are relative to `/api/v1`.
 | Inventory | `GET /inventory` accepts `branch_id`, `product_id`, and `low_stock=1`. `GET /inventory/{branch}/{product}` reads a balance. `PUT` on that route sets `reorder_level`. |
 | Movements | `GET /inventory/movements`. `POST /inventory/adjustments` takes `branch_id`, `product_id`, signed `delta`, and `note`. `POST /inventory/transfers` takes `from_branch_id`, `to_branch_id`, `product_id`, `quantity`, and optional `note`. |
 | Purchases | `GET /purchases[/{id}]`, `POST /purchases`, `PATCH /purchases/{id}`. Send `branch_id`, `supplier_id`, and `items` with `product_id`, `quantity`, and `cost_minor`. `POST /purchases/{id}/receive` receives the full order and can be retried. Received orders are locked. |
-| Sales and receipts | `POST /sales/checkout`, `GET /sales[/{id}]`, `GET /receipts[/{id}]`. Receipt details contain the item, customer, tax, branding, and payment data captured at checkout. |
-| Credit and payments | `GET /credit-customers`, `POST /credit-customers/{customer}/repayments`, `GET /payments[/{id}]`, `POST /payments`. A repayment or manual payment takes `idempotency_key` (UUID), `branch_id`, `method`, `amount_minor`, and optional `reference`. Payments are append-only. |
+| Registers and shifts | `GET /registers`, `POST /registers`, `PATCH /registers/{id}`, `POST /registers/{id}/shifts`, `GET /shifts/{id}`, `POST /shifts/{id}/cash-movements`, and `POST /shifts/{id}/close`. Configure a named branch register and assign a branch cashier/teller. Opening and closing are performed by its assigned user. Open, cash-movement, and close requests require an `idempotency_key` UUID. Closeout compares opening cash plus cash tenders/repayments and paid-ins, less cash refunds, payouts, and drops, against the counted amount. |
+| Sales, receipts, and returns | `POST /sales/checkout`, `GET /sales[/{id}]`, `GET /receipts[/{id}]`, `GET /sales/{sale}/returns`, and `POST /sales/{sale}/returns`. Checkout accepts either one `method` or `tenders` with `method`, `amount_minor`, and optional `reference`; the tender total must equal the server-calculated sale total. At branches with an active register, checkout requires that user's open `shift_id`. |
+| Returns | A return takes `idempotency_key`, open `shift_id`, `refund_method`, and `items` with original `product_id` and return `quantity`. `restock` defaults to false; set it true only for items accepted back into sellable stock. Refund methods are recorded, not initiated through M-Pesa/card providers. `refund_method: credit` reduces the original customer's current outstanding balance and cannot exceed it. Returned quantity is capped against prior returns. |
+| Credit and payments | `GET /credit-customers`, `POST /credit-customers/{customer}/repayments`, `GET /payments[/{id}]`, `POST /payments`. A repayment or manual payment takes `idempotency_key` (UUID), `branch_id`, `method`, `amount_minor`, and optional `reference` and `shift_id`. Payments are append-only. |
 | Analytics | `GET /analytics`, `GET /reports`, and `GET /dashboard` accept `from` and `to` as inclusive `YYYY-MM-DD` dates, optional `branch_id`, and `timezone`. The default is the past seven days including today in `Africa/Nairobi`. |
 | Audit trail | `GET /audit-events` for shop and platform administrators. Filters include `from`, `to`, `actor_id`, `action`, `branch_id`, `subject_type`, and `subject_id`. |
 | Settings | `GET /settings`, `PATCH /settings` for `name`, `currency`, `tax_bps`, and `receipt` fields `name`, `address`, `phone`, `footer`, and `accent`. `PATCH /preferences` accepts `theme`, `paper_mm` (58, 80, or 210), and `print_after_checkout`. |
@@ -173,7 +188,7 @@ GET /api/v1/analytics?from=2026-11-01&to=2026-11-25&branch_id=1&salesperson_id=4
 
 ### Analytics response
 
-The analytics routes return the sales totals, daily sales, payment mix, cashier totals, and inventory summaries. `financial_summary` adds pre-tax sales, tax, estimated cost, recorded expenses, credit sales, and credit repayments. `top_products` returns up to 20 product IDs ranked by pre-tax sales with units sold. `purchases` includes orders placed during the period, orders received during the period, and the total cost of received items in minor units. Receiving costs are tracked separately from the sale-time costs used to estimate gross profit. The date range filters financial activity. Stock summaries report current balances.
+The analytics routes return gross sales totals, returns issued during the period, `net_sales_minor`, daily sales, payment and refund mixes, cashier totals, and inventory summaries. `financial_summary` includes pre-tax sales, tax, returned amounts, estimated cost net of returned sellable stock, recorded expenses, credit sales, credit returns, and credit repayments. `gross_profit_minor` subtracts returned pre-tax sales and adjusts estimated cost only for items explicitly restocked. `top_products` returns up to 20 product IDs ranked by pre-tax sales with units sold. `purchases` includes orders placed during the period, orders received during the period, and the total cost of received items in minor units. Receiving costs are tracked separately from the sale-time costs used to estimate gross profit. The date range filters financial activity. Stock summaries report current balances.
 
 ### Bulk imports
 
@@ -191,7 +206,7 @@ Save the populated template as `products.csv` before uploading. Keep identifiers
 
 ### Audit trail
 
-Run `php artisan migrate` to create the audit table. Audit events record successful sign-ins, sign-outs, password resets, shop onboarding, user changes, directory changes, imports, inventory operations, purchases, checkout, payments, repayments, and settings changes from that point forward. Business mutations and their audit entries commit together. Retrying a completed checkout, repayment, payment, or goods receipt leaves one event for the committed operation.
+Run `php artisan migrate` to create the audit table. Audit events record successful sign-ins, sign-outs, password resets, shop onboarding, user changes, directory changes, imports, inventory operations, purchases, checkout, returns, register and shift operations, payments, repayments, and settings changes from that point forward. Business mutations and their audit entries commit together. Retrying a completed checkout, return, repayment, payment, or goods receipt leaves one event for the committed operation.
 
 Shop administrators see events for their own shop. Platform administrators see platform-administrator activity, including onboarding, across shops. The API returns 50 newest-first events per page. Date filters apply to inclusive UTC dates. Each event records the actor, role, action, affected record and branch where applicable, timestamp, and limited operation details such as imported record IDs or stock movement IDs. Passwords, tokens, request bodies, and file contents are excluded. Failed requests and record reads are outside this business audit trail.
 
@@ -209,12 +224,16 @@ Example `POST /api/v1/sales/checkout` body:
 {
   "idempotency_key": "47dc8275-a160-4cbe-a9ea-764d4ffa8420",
   "branch_id": 1,
+  "shift_id": 1,
   "items": [{"product_id": 1, "quantity": 2}],
-  "method": "cash"
+  "tenders": [
+    {"method": "cash", "amount_minor": 10000},
+    {"method": "mpesa", "amount_minor": 13200, "reference": "provider-reference"}
+  ]
 }
 ```
 
-Use `cash`, `mpesa`, `card`, `bank_transfer`, or `credit`. Credit requires `customer_id`. Optional `customer` fields are `name`, `phone`, and `email`. Use `reference` for a payment reference. The backend calculates totals from the shop's prices and tax settings. It commits the sale, stock movements, credit balance, and payment together. An identical retry by the same user returns the existing sale or payment. Reusing the key for a different request returns `409`.
+Use `cash`, `mpesa`, `card`, `bank_transfer`, or `credit`. For a single tender, `method` and optional top-level `reference` remain supported. For split tenders, provide `tenders` instead; their amounts must sum exactly to the backend-calculated total. Credit requires `customer_id` and only the credit portion increases the customer's balance. Optional `customer` fields are `name`, `phone`, and `email`. The backend calculates totals from the shop's prices and tax settings. It commits the sale, stock movements, credit balance, and tenders together. An identical retry by the same user returns the existing sale. Reusing the key for a different request returns `409`.
 
 ## Subscriptions and M-Pesa
 
@@ -284,7 +303,7 @@ With the default PostgreSQL connection used for the database queue, new mail job
 1. Serve Laravel over HTTPS with the web root at `public/`. Set `APP_ENV=production`, `APP_DEBUG=false`, and the real `APP_URL` and `FRONTEND_URL`. Store `APP_KEY`, database credentials, and mail credentials in the environment's secret store.
 2. Run `composer install --no-dev --optimize-autoloader` during the build. Run `php artisan migrate --force` with the schema migration account during deployment, then cache configuration and routes. Keep `storage/` and `bootstrap/cache/` writable by the runtime. Use the non-owner application role described in [Audit trail](#audit-trail) for API traffic.
 3. Configure shared rate-limit storage for multiple API instances and set up SMTP and a supervised worker for email delivery. Verify the origin, invitation link, sign-in, and receipt printing on the intended register devices.
-4. Back up PostgreSQL regularly and test restoring both business and audit tables. Monitor checkout errors, database lock waits, disk usage, and mail delivery. Confirm applicable fiscal invoicing requirements before going live. The current backend records tenders and prints receipt data through the frontend. Retail settlement, returns, split tenders, register shifts, and eTIMS integration are covered in the [architecture roadmap](docs/architecture.md).
+4. Back up PostgreSQL regularly and test restoring both business and audit tables. Monitor checkout errors, database lock waits, disk usage, and mail delivery. Confirm applicable fiscal invoicing requirements before going live. The current backend records tenders and returns, and prints receipt data through the frontend. Retail settlement and eTIMS integration remain in the [architecture roadmap](docs/architecture.md).
 
 ## Troubleshooting
 
