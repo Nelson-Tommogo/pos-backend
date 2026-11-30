@@ -50,6 +50,10 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('{resource}/template', [ImportController::class, 'template'])->whereIn('resource', array_keys(ImportController::COLUMNS));
         Route::post('{resource}/import', [ImportController::class, 'import'])->whereIn('resource', array_keys(ImportController::COLUMNS))->middleware('throttle:5,1,imports:')->middleware(AuditMutation::class.':records.import');
+        Route::post('products/{id}/image', [DirectoryController::class, 'uploadProductImage'])
+            ->middleware(AuditMutation::class.':product.image.upload,product');
+        Route::delete('products/{id}/image', [DirectoryController::class, 'deleteProductImage'])
+            ->middleware(AuditMutation::class.':product.image.delete,product');
 
         Route::get('inventory', [InventoryController::class, 'index']);
         Route::get('inventory/movements', [InventoryController::class, 'movements']);

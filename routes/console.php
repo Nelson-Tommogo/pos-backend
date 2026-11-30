@@ -1,6 +1,8 @@
 <?php
 
 use App\Models\User;
+use App\Jobs\SendPosEmail;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Artisan;
 
 Artisan::command('pos:platform-admin {email} {--demo}', function (): int {
@@ -49,3 +51,37 @@ Artisan::command('pos:reconcile-subscriptions', function (): int {
 })->purpose('Reconcile pending subscription STK payments against M-Pesa');
 
 \Illuminate\Support\Facades\Schedule::command('pos:reconcile-subscriptions')->everyMinute()->withoutOverlapping(10);
+
+Artisan::command('pos:send-daily-report', function (): int {
+    $date = CarbonImmutable::yesterday('Africa/Nairobi')->toDateString();
+    $queued = 0;
+    $recipients = \Illuminate\Support\Facades\DB::table('users')
+        ->whereNotNull('shop_id')
+        ->whereIn('role', ['administrator', 'branch_manager', 'store_manager', 'accountant', 'stock_clerk'])
+        ->orderBy('shop_id')->orderBy('id')->get(['shop_id', 'id']);
+
+    foreach ($recipients as $recipient) {
+        $created = \Illuminate\Support\Facades\DB::transaction(function () use ($recipient, $date): bool {
+            $inserted = \Illuminate\Support\Facades\DB::table('daily_report_deliveries')->insertOrIgnore([
+                'shop_id' => $recipient->shop_id,
+                'user_id' => $recipient->id,
+                'report_date' => $date,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            if ($inserted === 1) {
+                SendPosEmail::dailyReport($recipient->shop_id, $recipient->id, $date);
+            }
+
+            return $inserted === 1;
+        });
+        $queued += (int) $created;
+    }
+
+    $this->info("Queued {$queued} daily POS reports for {$date}.");
+
+    return 0;
+})->purpose('Queue branch-scoped daily stock, sales, and purchase reports');
+
+\Illuminate\Support\Facades\Schedule::command('pos:send-daily-report')
+    ->dailyAt('07:00')->timezone('Africa/Nairobi')->withoutOverlapping(120);

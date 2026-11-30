@@ -6,8 +6,11 @@ use App\Jobs\SendPosEmail;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class DirectoryController
 {
@@ -23,7 +26,9 @@ class DirectoryController
     {
         $query = $this->query($workspace, $resource);
         if ($id !== null) {
-            return response()->json($query->where('id', $id)->firstOrFail());
+            $record = $query->where('id', $id)->firstOrFail();
+
+            return response()->json($resource === 'products' ? $this->productResponse($record) : $record);
         }
 
         $data = $request->validate(['q' => 'sometimes|string|max:120', 'barcode' => 'sometimes|string|max:120']);
@@ -41,7 +46,59 @@ class DirectoryController
             });
         }
 
-        return $query->orderBy('id')->paginate(50);
+        $records = $query->orderBy('id')->paginate(50);
+
+        return $resource === 'products' ? $records->through(fn ($product) => $this->productResponse($product)) : $records;
+    }
+
+    public function uploadProductImage(Request $request, Workspace $workspace, int $id)
+    {
+        $workspace->authorize(Workspace::STOCK);
+        $image = $request->validate([
+            'image' => 'required|image|mimes:jpeg,png,webp|max:5120',
+        ])['image'];
+        $product = $workspace->records('products')->where('id', $id)->firstOrFail();
+        $path = "products/{$workspace->shop}/{$id}/".Str::uuid().'.'.$image->extension();
+        $stored = $image->storeAs(dirname($path), basename($path), 'public');
+        if ($stored === false) {
+            throw new RuntimeException('The product image could not be stored.');
+        }
+
+        try {
+            DB::transaction(function () use ($workspace, $id, $stored, $request): void {
+                $workspace->records('products')->where('id', $id)->lockForUpdate()->firstOrFail();
+                $workspace->records('products')->where('id', $id)->update(['image_path' => $stored]);
+                $request->attributes->set('audit_subject_id', $id);
+            });
+        } catch (\Throwable $exception) {
+            Storage::disk('public')->delete($stored);
+            throw $exception;
+        }
+
+        if ($product->image_path !== null && ! Storage::disk('public')->delete($product->image_path)) {
+            throw new RuntimeException('The previous product image could not be removed.');
+        }
+
+        return response()->json($this->productResponse($workspace->records('products')->where('id', $id)->firstOrFail()));
+    }
+
+    public function deleteProductImage(Request $request, Workspace $workspace, int $id)
+    {
+        $workspace->authorize(Workspace::STOCK);
+
+        $product = DB::transaction(function () use ($workspace, $id, $request) {
+            $product = $workspace->records('products')->where('id', $id)->lockForUpdate()->firstOrFail();
+            $workspace->records('products')->where('id', $id)->update(['image_path' => null]);
+            $request->attributes->set('audit_subject_id', $id);
+
+            return $product;
+        });
+
+        if ($product->image_path !== null && ! Storage::disk('public')->delete($product->image_path)) {
+            throw new RuntimeException('The product image could not be removed from storage.');
+        }
+
+        return response()->json($this->productResponse($workspace->records('products')->where('id', $id)->firstOrFail()));
     }
 
     public function save(Request $request, Workspace $workspace, string $resource, ?int $id = null)
@@ -74,7 +131,9 @@ class DirectoryController
                     SendPosEmail::customer($workspace->shop, $newId);
                 }
 
-                return response()->json($query->where('id', $newId)->firstOrFail(), 201);
+                $record = $query->where('id', $newId)->firstOrFail();
+
+                return response()->json($resource === 'products' ? $this->productResponse($record) : $record, 201);
             }
 
             $query->where('id', $id);
@@ -82,7 +141,9 @@ class DirectoryController
                 $query->update($data);
             }
 
-            return response()->json($query->firstOrFail());
+            $record = $query->firstOrFail();
+
+            return response()->json($resource === 'products' ? $this->productResponse($record) : $record);
         });
     }
 
@@ -118,10 +179,18 @@ class DirectoryController
             $query->select('id', 'shop_id', 'name', 'email', 'phone', 'address');
         }
         if ($resource === 'products' && in_array($workspace->user->role, ['cashier', 'teller'], true)) {
-            $query->select('id', 'shop_id', 'name', 'sku', 'barcode', 'category', 'variant', 'price_minor');
+            $query->select('id', 'shop_id', 'name', 'sku', 'barcode', 'category', 'variant', 'price_minor', 'image_path');
         }
 
         return $query;
+    }
+
+    private function productResponse(object $product): object
+    {
+        $product->image_url = $product->image_path === null ? null : Storage::disk('public')->url($product->image_path);
+        unset($product->image_path);
+
+        return $product;
     }
 
     public function rules(Workspace $workspace, string $resource, ?int $id): array

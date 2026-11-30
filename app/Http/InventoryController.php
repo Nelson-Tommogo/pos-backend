@@ -2,6 +2,7 @@
 
 namespace App\Http;
 
+use App\Jobs\SendPosEmail;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -35,7 +36,14 @@ class InventoryController
         abort_unless($workspace->records('products')->where('id', $product)->exists(), 404);
         $data = $request->validate(['reorder_level' => 'required|integer|between:0,1000000']);
         $key = $this->key($workspace, $branch, $product);
-        DB::table('inventory')->upsert([$key + $data], array_keys($key), ['reorder_level']);
+        DB::transaction(function () use ($workspace, $branch, $product, $key, $data): void {
+            DB::table('inventory')->insertOrIgnore($key);
+            $inventory = DB::table('inventory')->where($key)->lockForUpdate()->first();
+            DB::table('inventory')->where($key)->update($data);
+            if ($inventory->quantity > $inventory->reorder_level && $inventory->quantity <= $data['reorder_level']) {
+                SendPosEmail::stockAlert($workspace->shop, $branch, $product);
+            }
+        });
 
         return $this->show($workspace, $branch, $product);
     }
@@ -112,11 +120,15 @@ class InventoryController
         $key = $this->key($workspace, $branch, $product);
         DB::table('inventory')->insertOrIgnore($key);
         $query = DB::table('inventory')->where($key);
-        $quantity = (clone $query)->lockForUpdate()->first()->quantity + $delta;
+        $inventory = (clone $query)->lockForUpdate()->first();
+        $quantity = $inventory->quantity + $delta;
         if ($quantity < 0 || $quantity > 2147483647) {
             throw ValidationException::withMessages(['quantity' => "Stock for product $product would be outside the supported range."]);
         }
         $query->update(['quantity' => $quantity]);
+        if ($inventory->quantity > $inventory->reorder_level && $quantity <= $inventory->reorder_level) {
+            SendPosEmail::stockAlert($workspace->shop, $branch, $product);
+        }
 
         return DB::table('stock_movements')->insertGetId($key + [
             'user_id' => $workspace->user->id,
