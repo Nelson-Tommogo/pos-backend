@@ -60,11 +60,13 @@ final class InventoryNotificationsAndImagesTest extends PostgresCase
     public function testProductImagesAreValidatedStoredAndRemovedWithinTheShop(): void
     {
         Storage::fake('public');
-        [$admin] = $this->shop($this->platform(), 'product-images');
+        $platform = $this->platform();
+        [$admin] = $this->shop($platform, 'product-images');
         $branch = $this->branch($admin);
         $product = $this->api(201, 'POST', 'products', [
             'name' => 'Tea', 'sku' => 'TEA-IMAGE', 'price_minor' => 1000, 'cost_minor' => 500,
         ], $admin)['id'];
+        [$otherAdmin] = $this->shop($platform, 'other-image-shop');
         $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=');
         $file = UploadedFile::fake()->createWithContent('tea.png', $png);
 
@@ -74,6 +76,12 @@ final class InventoryNotificationsAndImagesTest extends PostgresCase
         $imagePath = 'products/'.DB::table('users')->where('email', 'product-images@example.test')->value('shop_id')."/$product/";
         $this->assertCount(1, Storage::disk('public')->allFiles($imagePath));
         $this->assertSame($uploaded['image_url'], $this->api(200, 'GET', "products/$product", token: $admin)['image_url']);
+        $this->api(404, 'POST', "products/$product/image", files: [
+            'image' => UploadedFile::fake()->createWithContent('foreign.png', $png),
+        ], token: $otherAdmin);
+        $this->api(422, 'POST', "products/$product/image", files: [
+            'image' => UploadedFile::fake()->createWithContent('not-an-image.txt', 'not an image'),
+        ], token: $admin);
 
         $secondUpload = $this->api(200, 'POST', "products/$product/image", files: [
             'image' => UploadedFile::fake()->createWithContent('replacement.png', $png),
@@ -90,6 +98,7 @@ final class InventoryNotificationsAndImagesTest extends PostgresCase
     {
         [$admin] = $this->shop($this->platform(), 'daily-reports');
         $branch = $this->branch($admin);
+        $secondBranch = $this->branch($admin, 'Second');
         $product = $this->api(201, 'POST', 'products', [
             'name' => 'Milk', 'sku' => 'MILK-DAILY', 'price_minor' => 1000, 'cost_minor' => 500,
         ], $admin)['id'];
@@ -103,6 +112,9 @@ final class InventoryNotificationsAndImagesTest extends PostgresCase
         ], $admin);
         $this->api(200, 'POST', 'inventory/adjustments', [
             'branch_id' => $branch, 'product_id' => $product, 'delta' => 4, 'note' => 'Opening stock',
+        ], $admin);
+        $this->api(200, 'POST', 'inventory/adjustments', [
+            'branch_id' => $secondBranch, 'product_id' => $product, 'delta' => 3, 'note' => 'Opening stock',
         ], $admin);
         Artisan::call('queue:work', [
             'connection' => 'database', '--queue' => 'mail', '--stop-when-empty' => true, '--sleep' => 0,
@@ -120,7 +132,7 @@ final class InventoryNotificationsAndImagesTest extends PostgresCase
             ->filter(fn ($message) => str_starts_with($message->getOriginalMessage()->getSubject(), 'Daily POS report:'))
             ->keyBy(fn ($message) => $message->getEnvelope()->getRecipients()[0]->getAddress());
         $this->assertCount(3, $messages);
-        $this->assertStringContainsString('Current stock: 4 units', $messages['daily-reports@example.test']->getOriginalMessage()->getTextBody());
+        $this->assertStringContainsString('Current stock: 7 units', $messages['daily-reports@example.test']->getOriginalMessage()->getTextBody());
         $this->assertStringContainsString('Sales:', $messages['daily-reports@example.test']->getOriginalMessage()->getTextBody());
         $this->assertStringContainsString('Purchases:', $messages['daily-reports@example.test']->getOriginalMessage()->getTextBody());
         $this->assertStringContainsString('Current stock: 4 units', $messages['daily-stock@example.test']->getOriginalMessage()->getTextBody());

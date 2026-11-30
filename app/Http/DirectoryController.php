@@ -3,7 +3,6 @@
 namespace App\Http;
 
 use App\Jobs\SendPosEmail;
-
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -71,7 +70,9 @@ class DirectoryController
                 $request->attributes->set('audit_subject_id', $id);
             });
         } catch (\Throwable $exception) {
-            Storage::disk('public')->delete($stored);
+            if (! Storage::disk('public')->delete($stored)) {
+                report(new RuntimeException('The newly uploaded product image could not be cleaned up after a failed database update.'));
+            }
             throw $exception;
         }
 

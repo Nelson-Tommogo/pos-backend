@@ -3,13 +3,13 @@
 namespace App\Jobs;
 
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
-use Carbon\CarbonImmutable;
 use NumberFormatter;
 use Throwable;
 
