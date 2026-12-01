@@ -6,9 +6,11 @@ use App\Jobs\SendPosEmail;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class AdministrationController
 {
@@ -145,9 +147,85 @@ class AdministrationController
     public function settings(Workspace $workspace)
     {
         $shop = $workspace->settings();
-        $shop->receipt = json_decode($shop->receipt);
+        $shop->receipt = $this->receiptWithLogoUrl($shop->receipt);
 
         return response()->json($shop);
+    }
+
+    public function receiptSettings(Workspace $workspace)
+    {
+        return response()->json($this->receiptWithLogoUrl($workspace->settings()->receipt));
+    }
+
+    public function updateReceiptSettings(Request $request, Workspace $workspace)
+    {
+        $workspace->authorize(['administrator']);
+        $receipt = $this->validateReceipt($request->all());
+        $this->saveReceiptSettings($workspace, $receipt);
+
+        return $this->receiptSettings($workspace);
+    }
+
+    public function uploadReceiptLogo(Request $request, Workspace $workspace)
+    {
+        $workspace->authorize(['administrator']);
+        $image = $request->validate([
+            'image' => 'required|image|mimes:jpeg,png,webp|max:5120',
+        ])['image'];
+        $path = "shops/{$workspace->shop}/receipt/".Str::uuid().'.'.$image->extension();
+        $stored = $image->storeAs(dirname($path), basename($path), 'public');
+        if ($stored === false) {
+            throw new RuntimeException('The receipt logo could not be stored.');
+        }
+
+        try {
+            $previousPath = DB::transaction(function () use ($workspace, $stored, $request): ?string {
+                $shop = DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
+                $receipt = (array) json_decode($shop->receipt, true);
+                $previousPath = $receipt['logo_path'] ?? null;
+                $receipt['logo_path'] = $stored;
+                DB::table('shops')->where('id', $workspace->shop)->update([
+                    'receipt' => json_encode((object) $receipt, JSON_THROW_ON_ERROR),
+                ]);
+                $request->attributes->set('audit_subject_id', $workspace->shop);
+
+                return $previousPath;
+            });
+        } catch (\Throwable $exception) {
+            if (! Storage::disk('public')->delete($stored)) {
+                report(new RuntimeException('The newly uploaded receipt logo could not be cleaned up after a failed database update.'));
+            }
+            throw $exception;
+        }
+
+        if ($previousPath !== null && ! Storage::disk('public')->delete($previousPath)) {
+            throw new RuntimeException('The previous receipt logo could not be removed.');
+        }
+
+        return $this->receiptSettings($workspace);
+    }
+
+    public function deleteReceiptLogo(Request $request, Workspace $workspace)
+    {
+        $workspace->authorize(['administrator']);
+        $previousPath = DB::transaction(function () use ($workspace, $request): ?string {
+            $shop = DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
+            $receipt = (array) json_decode($shop->receipt, true);
+            $previousPath = $receipt['logo_path'] ?? null;
+            unset($receipt['logo_path']);
+            DB::table('shops')->where('id', $workspace->shop)->update([
+                'receipt' => json_encode((object) $receipt, JSON_THROW_ON_ERROR),
+            ]);
+            $request->attributes->set('audit_subject_id', $workspace->shop);
+
+            return $previousPath;
+        });
+
+        if ($previousPath !== null && ! Storage::disk('public')->delete($previousPath)) {
+            throw new RuntimeException('The receipt logo could not be removed.');
+        }
+
+        return $this->receiptSettings($workspace);
     }
 
     public function updateSettings(Request $request, Workspace $workspace)
@@ -157,10 +235,11 @@ class AdministrationController
             'name' => 'sometimes|required|string|max:160',
             'currency' => 'sometimes|required|regex:/^[A-Z]{3}$/',
             'tax_bps' => 'sometimes|required|integer|between:0,10000',
-            'receipt' => 'sometimes|array:name,address,phone,footer,accent',
-            'receipt.*' => 'nullable|string|max:255',
-            'receipt.accent' => 'nullable|regex:/^#[0-9a-fA-F]{6}$/',
+            'receipt' => 'sometimes|array',
         ]);
+        if (array_key_exists('receipt', $data)) {
+            $data['receipt'] = $this->validateReceipt($data['receipt']);
+        }
         DB::transaction(function () use ($workspace, $data): void {
             $shop = DB::table('shops')->where('id', $workspace->shop);
             $current = (clone $shop)->lockForUpdate()->first();
@@ -171,8 +250,10 @@ class AdministrationController
                 throw ValidationException::withMessages(['currency' => 'Currency can only change before monetary records exist.']);
             }
             if (isset($data['receipt'])) {
-                $receipt = array_replace((array) json_decode($current->receipt), $data['receipt']);
-                $data['receipt'] = json_encode((object) $receipt, JSON_THROW_ON_ERROR);
+                $data['receipt'] = json_encode(
+                    (object) array_replace((array) json_decode($current->receipt, true), $data['receipt']),
+                    JSON_THROW_ON_ERROR,
+                );
             }
             if ($data !== []) {
                 $shop->update($data);
@@ -180,6 +261,65 @@ class AdministrationController
         });
 
         return $this->settings($workspace);
+    }
+
+    private function saveReceiptSettings(Workspace $workspace, array $receipt): void
+    {
+        DB::transaction(function () use ($workspace, $receipt): void {
+            $shop = DB::table('shops')->where('id', $workspace->shop);
+            $current = $shop->lockForUpdate()->firstOrFail();
+            $merged = array_replace((array) json_decode($current->receipt, true), $receipt);
+            $shop->update(['receipt' => json_encode((object) $merged, JSON_THROW_ON_ERROR)]);
+        });
+    }
+
+    private function validateReceipt(array $receipt): array
+    {
+        validator(['receipt' => $receipt], ['receipt' => 'required|array'])->validate();
+        if (strlen(json_encode($receipt, JSON_THROW_ON_ERROR)) > 16384
+            || ! $this->validReceiptValue($receipt, 0, 0)
+            || array_key_exists('logo_path', $receipt)
+            || array_key_exists('logo_url', $receipt)) {
+            throw ValidationException::withMessages([
+                'receipt' => 'Receipt settings must be valid JSON under 16 KB. Upload the logo through the receipt logo endpoint.',
+            ]);
+        }
+
+        return $receipt;
+    }
+
+    private function validReceiptValue(mixed $value, int $depth, int $nodes): bool
+    {
+        if ($depth > 8 || $nodes > 500) {
+            return false;
+        }
+        if (is_array($value)) {
+            foreach ($value as $key => $child) {
+                if ((! is_int($key) && (! is_string($key) || strlen($key) > 100))
+                    || ! $this->validReceiptValue($child, $depth + 1, $nodes + 1)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        if (is_string($value)) {
+            return strlen($value) <= 2000;
+        }
+
+        return $value === null || is_bool($value) || is_int($value) || is_float($value);
+    }
+
+    private function receiptWithLogoUrl(string $receipt): object
+    {
+        $settings = (array) json_decode($receipt, true);
+        $logoPath = $settings['logo_path'] ?? null;
+        unset($settings['logo_path']);
+        if ($logoPath !== null) {
+            $settings['logo_url'] = Storage::disk('public')->url($logoPath);
+        }
+
+        return (object) $settings;
     }
 
     public function preferences(Request $request)
