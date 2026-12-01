@@ -176,9 +176,26 @@ Routes below are relative to `/api/v1`.
 | Credit and payments | `GET /credit-customers`, `POST /credit-customers/{customer}/repayments`, `GET /payments[/{id}]`, `POST /payments`. A repayment or manual payment takes `idempotency_key` (UUID), `branch_id`, `method`, `amount_minor`, and optional `reference` and `shift_id`. Payments are append-only. |
 | Analytics | `GET /analytics`, `GET /reports`, and `GET /dashboard` accept `from` and `to` as inclusive `YYYY-MM-DD` dates, optional `branch_id`, and `timezone`. The default is the past seven days including today in `Africa/Nairobi`. |
 | Audit trail | `GET /audit-events` for shop and platform administrators. Filters include `from`, `to`, `actor_id`, `action`, `branch_id`, `subject_type`, and `subject_id`. |
-| Settings | `GET /settings`, `PATCH /settings` for `name`, `currency`, `tax_bps`, and `receipt` fields `name`, `address`, `phone`, `footer`, and `accent`. `PATCH /preferences` accepts `theme`, `paper_mm` (58, 80, or 210), and `print_after_checkout`. |
+| Settings | `GET /settings`, `PATCH /settings` for `name`, `currency`, `tax_bps`, and `receipt`; dedicated receipt editing uses `GET` and `PATCH /receipt-settings`. `PATCH /preferences` accepts `theme`, `paper_mm` (58, 80, or 210), and `print_after_checkout`. |
 
 A branch takes `name` and optional `address`. Products take `name`, `sku`, `price_minor`, `cost_minor`, and optional `barcode`, `category`, and `variant`. Upload or replace a product image with multipart `image` at `POST /api/v1/products/{id}/image`; remove it with `DELETE` on the same route. Images are limited to JPEG, PNG, or WebP up to 5 MB and product responses expose `image_url` (or `null`). Stock-authorized users can upload and remove images. The default VPS storage is the local public disk, so create the public symlink with `php artisan storage:link` and include `storage/app/public` in backups. Suppliers and customers take `name` and optional `email`, `phone`, and `address`. Administrators can set `credit_limit_minor` on customers. Expenses take `branch_id`, `description`, `amount_minor`, and `incurred_on` as `YYYY-MM-DD`.
+
+Receipt settings are shop-wide and administrator-only. `PATCH /api/v1/receipt-settings` accepts a JSON object with arbitrary receipt design data, including nested text, layout, and style settings; updates merge at the top level, and the total settings object is limited to 16 KB (nested depth 8, string values 2 KB). For example:
+
+```json
+{
+  "header": {
+    "title": "Welcome",
+    "lines": ["Fresh food, every day"]
+  },
+  "sections": [
+    { "type": "text", "text": "Thank you for supporting local." }
+  ],
+  "style": { "accent": "#336699", "fontSize": "small" }
+}
+```
+
+Read the current receipt design from `GET /api/v1/receipt-settings`. Upload or replace the logo using multipart `image` at `POST /api/v1/receipt-settings/logo`; remove it with `DELETE` on that route. Logo uploads accept JPEG, PNG, or WebP up to 5 MB. The receipt-settings response includes `logo_url` when a logo is present; clients cannot set the server-managed logo path or URL through PATCH. Receipt design is stored as data for the client to render, not as a server-generated preview. As with other public-disk images, configure `php artisan storage:link` and include the storage directory in backups.
 
 ### Analytics filters
 

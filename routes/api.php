@@ -41,6 +41,13 @@ Route::prefix('v1')->group(function (): void {
             ->middleware(AuditMutation::class.':shop.administrator.create,user');
         Route::get('settings', [AdministrationController::class, 'settings']);
         Route::patch('settings', [AdministrationController::class, 'updateSettings'])->middleware(AuditMutation::class.':settings.update,shop');
+        Route::get('receipt-settings', [AdministrationController::class, 'receiptSettings']);
+        Route::patch('receipt-settings', [AdministrationController::class, 'updateReceiptSettings'])
+            ->middleware(AuditMutation::class.':receipt.settings.update,shop');
+        Route::post('receipt-settings/logo', [AdministrationController::class, 'uploadReceiptLogo'])
+            ->middleware(AuditMutation::class.':receipt.logo.upload,shop');
+        Route::delete('receipt-settings/logo', [AdministrationController::class, 'deleteReceiptLogo'])
+            ->middleware(AuditMutation::class.':receipt.logo.delete,shop');
         Route::patch('preferences', [AdministrationController::class, 'preferences'])->middleware(AuditMutation::class.':preferences.update,user');
         Route::get('team/{id?}', [AdministrationController::class, 'team']);
         Route::get('users/{id?}', [AdministrationController::class, 'team']);
