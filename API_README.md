@@ -1,0 +1,259 @@
+# Omnipower POS API
+
+Frontend integration guide for the local Laravel API. This documents the registered `/api/v1` routes and the seeded local demo accounts.
+
+## Start the API
+
+From the backend project root, make sure PostgreSQL is running and the `.env` database settings point to your local database. Then run:
+
+```bash
+php artisan migrate
+php artisan db:seed
+php artisan serve --host=127.0.0.1 --port=8000
+```
+
+The local API base URL is:
+
+```text
+http://127.0.0.1:8000/api/v1
+```
+
+The root page at `http://127.0.0.1:8000/` displays `Omnipower POS Server is running.` The health check is `http://127.0.0.1:8000/up`. Seeded local users:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Shop administrator | `admin@omnipower.test` | `Omnipower-Demo-123!` |
+| Cashier | `cashier@omnipower.test` | `Omnipower-Demo-123!` |
+
+The seed command is safe to rerun and only works in local or testing environments. The demo credentials are for local testing only; do not expose them on a public deployment.
+
+## Frontend connection
+
+Set the frontend API base URL to `http://127.0.0.1:8000/api/v1`. The backend's `FRONTEND_URL` must match the browser origin exactly, including scheme and port. For example, for Nuxt on port 3000:
+
+```dotenv
+FRONTEND_URL=http://localhost:3000
+```
+
+Restart Laravel after changing `.env`. CORS also accepts HTTPS origins on `*.vercel.app` and `omnipowersolutions.co.ke` (including subdomains).
+
+Send these headers on requests:
+
+```http
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <token>
+```
+
+`Authorization` is required for all endpoints except login, password recovery, and the M-Pesa callback. Omit `Content-Type` when sending `FormData`; the browser must add its multipart boundary.
+
+Example frontend helper:
+
+```js
+const API_BASE = 'http://127.0.0.1:8000/api/v1';
+
+export async function api(path, { token, ...options } = {}) {
+  const headers = new Headers(options.headers);
+  headers.set('Accept', 'application/json');
+
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+
+  if (options.body && !(options.body instanceof FormData)) {
+    headers.set('Content-Type', 'application/json');
+    options.body = JSON.stringify(options.body);
+  }
+
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (response.status === 204) return null;
+
+  const body = await response.json();
+  if (!response.ok) {
+    const error = new Error(body.message ?? `Request failed (${response.status})`);
+    error.status = response.status;
+    error.errors = body.errors ?? {};
+    throw error;
+  }
+
+  return body;
+}
+
+const session = await api('/auth/login', {
+  method: 'POST',
+  body: { email: 'admin@omnipower.test', password: 'Omnipower-Demo-123!' },
+});
+
+const currentUser = await api('/me', { token: session.token });
+```
+
+Keep the returned token in the frontend's authenticated-session state and attach it to every authenticated request. Logout with `POST /auth/logout`; it revokes the current token. The API issues bearer tokens, not cookie-based browser sessions.
+
+## Request and response conventions
+
+- Paths in the route tables are relative to `/api/v1`; prepend the local base URL above.
+- Use JSON for normal reads and writes. Uploads use `multipart/form-data`.
+- Money values use integer minor currency units: KES 125.50 is `12550`. The shop currency defaults to KES.
+- IDs in route paths are numeric. `{id}`, `{shop}`, `{branch}`, `{product}`, `{register}`, `{sale}`, `{shift}`, `{customer}`, `{invoice}`, and `{attempt}` are returned by earlier requests.
+- Most collection endpoints return Laravel pagination with `data`, `current_page`, `last_page`, and `total`. Request another page with `?page=2`. Audit events use simple pagination with `data`, `next_page_url`, and `prev_page_url`.
+- Successful create endpoints usually return `201`; validation failures return `422` with `message` and field-specific `errors`.
+- Common errors: `401` missing/invalid token, `403` role or branch not permitted, `404` record not found in your scope, `409` duplicate/conflicting operation, `429` rate limit.
+- Mutating operations with `idempotency_key` require a UUID. Retry an operation with the same key and same request body after a network failure; do not reuse that key for a different operation.
+
+## Authentication
+
+| Method | Route | Access | Request |
+| --- | --- | --- | --- |
+| `POST` | `/auth/login` | Public | `{ "email": "...", "password": "..." }` |
+| `POST` | `/auth/forgot-password` | Public | `{ "email": "..." }`; returns a generic `202` response. |
+| `POST` | `/auth/reset-password` | Public | `{ "email": "...", "token": "...", "password": "...", "password_confirmation": "..." }` |
+| `GET` | `/me` | Authenticated | Returns the signed-in user and role/shop/branch scope. |
+| `POST` | `/auth/logout` | Authenticated | Revokes the current token; returns `204`. |
+
+Login returns `{ "user": { ... }, "token": "..." }`. Tokens expire after 12 hours. Passwords must be at least 12 characters. Reset links are sent to the configured frontend URL; with the local `MAIL_MAILER=log` setup, check `storage/logs/laravel.log` for the link.
+
+## Shops, settings, and staff
+
+| Method | Route | Access | Request / purpose |
+| --- | --- | --- | --- |
+| `GET` | `/shops` | `platform_admin` | List shops. |
+| `POST` | `/shops` | `platform_admin` | `{ "shop_name": "...", "name": "...", "email": "...", "password": "..." }`; creates a shop and administrator. |
+| `POST` | `/shops/{shop}/administrators` | `platform_admin` | `{ "name": "...", "email": "...", "password": "..." }`; adds an administrator to that shop. |
+| `GET` | `/settings` | Shop user | Read shop settings. |
+| `PATCH` | `/settings` | Shop administrator | Update any supplied `name`, three-letter uppercase `currency`, `tax_bps` (0–10000), or `receipt` fields. Currency can only change before monetary records exist. |
+| `GET` | `/receipt-settings` | Shop user | Read receipt design and logo URL. |
+| `PATCH` | `/receipt-settings` | Shop administrator | Update receipt design JSON. A design can include `header`, `sections`, and `style`; read the endpoint first for the current design. |
+| `POST` | `/receipt-settings/logo` | Shop administrator | Multipart image field `image`. |
+| `DELETE` | `/receipt-settings/logo` | Shop administrator | Remove receipt logo. |
+| `PATCH` | `/preferences` | Authenticated shop user | Update the current user's preferences. |
+| `GET` | `/team` or `/team/{id}` | Shop administrator, branch/store manager | List staff or get one staff member. |
+| `GET` | `/users` or `/users/{id}` | Shop administrator, branch/store manager | Staff listing aliases. |
+| `POST` | `/users` | Shop administrator | `{ "name": "...", "email": "...", "password": "...", "role": "...", "branch_id": 1 }` |
+| `PATCH` | `/users/{id}` | Shop administrator | Update supplied user fields: `name`, `email`, `password`, `role`, `branch_id`. |
+| `POST` | `/users/invitations` | Shop administrator | `{ "name": "...", "email": "...", "role": "...", "branch_id": 1 }`; sends account setup email. |
+
+Available shop roles: `administrator`, `branch_manager`, `store_manager`, `cashier`, `teller`, `accountant`, `stock_clerk`. Every role except `administrator` must be assigned a branch. The API derives shop scope from the signed-in account; do not send a `shop_id` to choose another tenant.
+
+## Directories and imports
+
+`{resource}` is one of `branches`, `customers`, `products`, `suppliers`, or `expenses`.
+
+| Method | Route | Access / purpose |
+| --- | --- | --- |
+| `GET` | `/{resource}` | List records; supports `?page=2` and `?q=search`. Product lookup also supports exact `?barcode=value`. |
+| `GET` | `/{resource}/{id}` | Read one record. |
+| `POST` | `/{resource}` | Create a record. |
+| `PATCH` | `/{resource}/{id}` | Update a record. |
+| `GET` | `/{resource}/template` | Download CSV template for `products`, `users`, `customers`, or `suppliers`. |
+| `POST` | `/{resource}/import` | Multipart field `file`; CSV or XLSX, up to 5 MB and 500 rows. |
+| `POST` | `/products/{id}/image` | Multipart image field `image`; stock roles. |
+| `DELETE` | `/products/{id}/image` | Delete product image; stock roles. |
+
+Typical fields:
+
+- Branch: `name`, optional `address`.
+- Product: `name`, `sku`, optional `barcode`, `category`, `variant`, `price_minor`, `cost_minor`.
+- Customer/supplier: `name`, optional `email`, `phone`, `address`. Shop administrators can additionally set customer `credit_limit_minor`.
+- Expense: `branch_id`, `description`, `amount_minor`, `incurred_on` (`YYYY-MM-DD`).
+- Import templates are the source of truth for exact column names. Imports are atomic: a row validation error prevents the import from committing.
+
+## Inventory and purchasing
+
+| Method | Route | Access / request |
+| --- | --- | --- |
+| `GET` | `/inventory` | Read balances; filters: `branch_id`, `product_id`, `low_stock=1`. |
+| `GET` | `/inventory/{branch}/{product}` | Read one branch/product balance. |
+| `PUT` | `/inventory/{branch}/{product}` | Stock roles; `{ "reorder_level": 5 }`. |
+| `GET` | `/inventory/movements` | Stock roles; paginated movement history. |
+| `POST` | `/inventory/adjustments` | Stock roles; `{ "branch_id": 1, "product_id": 1, "delta": 10, "note": "Opening count" }`. |
+| `POST` | `/inventory/transfers` | Shop administrator; `{ "from_branch_id": 1, "to_branch_id": 2, "product_id": 1, "quantity": 3, "note": "..." }`. |
+| `GET` | `/purchases` or `/purchases/{id}` | Stock/finance roles; list or read purchase. |
+| `POST` | `/purchases` | Stock roles; `{ "branch_id": 1, "supplier_id": 1, "items": [{ "product_id": 1, "quantity": 5, "cost_minor": 1000 }] }`. |
+| `PATCH` | `/purchases/{id}` | Stock roles; update an unreceived purchase. |
+| `POST` | `/purchases/{id}/receive` | Stock roles; receives the order into inventory; safe to retry. |
+
+`delta` may be positive or negative, but cannot make stock negative. Products and suppliers are shared within the shop; inventory and movements are branch-scoped.
+
+## Registers, shifts, sales, returns, and payments
+
+| Method | Route | Access / request |
+| --- | --- | --- |
+| `GET` | `/registers` | Read registers visible to the user's role and branch. |
+| `POST` | `/registers` | Manager/admin; `{ "branch_id": 1, "assigned_user_id": 2, "name": "Main till" }`. |
+| `PATCH` | `/registers/{register}` | Manager/admin; update `name`, `assigned_user_id`, or `active`. |
+| `POST` | `/registers/{register}/shifts` | Assigned cashier/teller; `{ "idempotency_key": "<uuid>", "opening_cash_minor": 0 }`. |
+| `GET` | `/shifts/{shift}` | Read shift details. |
+| `POST` | `/shifts/{shift}/cash-movements` | `{ "idempotency_key": "<uuid>", "direction": "in", "reason": "paid_in", "amount_minor": 5000, "note": "..." }`; reasons: `paid_in`, `payout`, `drop`. |
+| `POST` | `/shifts/{shift}/close` | Assigned cashier/teller; `{ "idempotency_key": "<uuid>", "counted_cash_minor": 12500, "close_note": "optional" }`. |
+| `POST` | `/sales/checkout` | Sales roles; example below. |
+| `GET` | `/sales` or `/sales/{id}` | Read/filter sales. |
+| `GET` | `/receipts` or `/receipts/{id}` | Read/filter receipt records. |
+| `GET` | `/sales/{sale}/returns` | List returns for a sale. |
+| `POST` | `/sales/{sale}/returns` | Sales roles; return lines from the original sale. |
+| `GET` | `/payments` or `/payments/{id}` | Finance roles; read payments. |
+| `POST` | `/payments` | Finance roles; manual payment body below. |
+| `GET` | `/credit-customers` | Shop administrator; list customers with credit enabled. |
+| `POST` | `/credit-customers/{customer}/repayments` | Shop administrator; record repayment body below. |
+
+Checkout body:
+
+```json
+{
+  "idempotency_key": "47dc8275-a160-4cbe-a9ea-764d4ffa8420",
+  "branch_id": 1,
+  "shift_id": 1,
+  "items": [{ "product_id": 1, "quantity": 2 }],
+  "method": "cash"
+}
+```
+
+Accepted tender methods: `cash`, `mpesa`, `card`, `bank_transfer`, `credit`. Use either a single `method` (optionally with `reference`) or `tenders` as an array of `{ "method", "amount_minor", "reference" }`; tender amounts must add up to the total calculated by the API. Credit sales also need `customer_id`. The API controls price, tax, totals, and stock deduction. If an active register exists for the branch, checkout requires that user's open `shift_id`.
+
+Returns require `idempotency_key`, the user's open `shift_id`, `refund_method`, and `items` containing original `product_id` and `quantity`. Optional fields are `reference`, `note`, and boolean `restock`. A refund does not initiate a card or mobile-money provider transaction.
+
+Manual payment or repayment body:
+
+```json
+{
+  "branch_id": 1,
+  "idempotency_key": "47dc8275-a160-4cbe-a9ea-764d4ffa8420",
+  "method": "cash",
+  "amount_minor": 5000,
+  "reference": "optional"
+}
+```
+
+Repayment is posted to `/credit-customers/{customer}/repayments`; the amount cannot exceed the current balance.
+
+## Reports, audit, and subscriptions
+
+| Method | Route | Access / purpose |
+| --- | --- | --- |
+| `GET` | `/dashboard`, `/reports`, `/analytics` | Finance roles; reporting summary. All three are aliases. |
+| `GET` | `/audit-events` | Shop administrator sees shop events; platform administrator sees platform-admin events. Filters include `from`, `to`, `actor_id`, `action`, `branch_id`, `subject_type`, `subject_id`. |
+| `GET` | `/billing/plans` | List active plans for shop users; platform admins see all. |
+| `POST` | `/billing/plans` | Platform admin; `{ "name": "...", "interval_months": 1, "amount_minor": 30000, "active": true }`. |
+| `PATCH` | `/billing/plans/{id}` | Platform admin; update plan fields. |
+| `GET` | `/billing/subscription` | Shop administrator; current subscription status. |
+| `GET` | `/billing/invoices` or `/billing/invoices/{id}` | Shop administrator; list/read invoices and attempts. |
+| `POST` | `/billing/invoices` | Shop administrator; `{ "plan_id": 1, "idempotency_key": "<uuid>" }`. |
+| `POST` | `/billing/invoices/{id}/cancel` | Shop administrator; cancel an eligible open invoice. |
+| `POST` | `/billing/invoices/{invoice}/mpesa` | Shop administrator; `{ "idempotency_key": "<uuid>", "phone": "0712345678" }`; starts subscription STK Push when Daraja is configured. |
+| `POST` | `/billing/payments/{attempt}/reconcile` | Shop administrator; refresh payment status with the provider. |
+| `GET` | `/billing/reconciliation` | Platform admin; optional `shop_id` and `state` filters. |
+| `POST` | `/billing/reconciliation/{attempt}/close-review` | Platform admin; `{ "provider_reference": "...", "confirmed_no_debit": true }`. |
+| `POST` | `/billing/mpesa/callback` | Public provider callback; not a frontend payment endpoint. |
+
+Report filters include `from`, `to`, `timezone`, `branch_id`, `salesperson_id`, `customer_id`, `product_id`, and `payment_method`. Use either date filters or both `from_at` and `to_at` timestamps; timestamps include seconds and a UTC offset, and the end is exclusive. Default timezone is `Africa/Nairobi`.
+
+Subscription billing requires configured Daraja credentials and a reachable HTTPS callback URL. Retail checkout `method: "mpesa"` only records a tender; it does not initiate a retail STK Push.
+
+## Rate limits and detailed behavior
+
+- Login and password recovery: 10 requests/minute.
+- Authenticated API: 180 requests/minute; analytics/report aliases: 30/minute.
+- Imports: 5 requests/minute. User invitations: 10/minute.
+- Subscription STK starts: 5/minute; payment reconciliation: 15/minute.
+- See the backend [README](./README.md) for detailed checkout, reporting, imports, audit, and subscription behavior.

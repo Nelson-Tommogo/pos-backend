@@ -6,6 +6,7 @@ See [POS architecture](docs/architecture.md) for domain boundaries, analytics de
 
 ## Contents
 
+- [Frontend API integration](API_README.md)
 - [Run locally](#run-locally)
 - [Run tests](#run-tests)
 - [First sale walkthrough](#first-sale-walkthrough)
@@ -22,6 +23,8 @@ See [POS architecture](docs/architecture.md) for domain boundaries, analytics de
 - [Troubleshooting](#troubleshooting)
 
 ## Run locally
+
+For frontend request examples and the complete route inventory, see [Frontend API integration](API_README.md).
 
 Install PHP 8.4.1 or later with the Composer platform extensions, including `pdo_pgsql`, `simplexml`, and `zip`. Start PostgreSQL and create an empty database and an application login. For example, from a terminal where `psql -d postgres` connects as a PostgreSQL administrator:
 
