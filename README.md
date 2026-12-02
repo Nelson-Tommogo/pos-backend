@@ -59,7 +59,7 @@ php artisan pos:platform-admin alex@northstar.store --demo
 php artisan pos:platform-admin you@example.com
 ```
 
-Set `FRONTEND_URL` to the exact Nuxt origin, such as `http://localhost:3000`. It configures CORS and the destination of account setup and password reset links. See [Email notifications](#email-notifications) for local and production delivery. Allow at least 5 MB for individual uploads in PHP and allow multipart overhead in the PHP and reverse proxy request size limits.
+Set `FRONTEND_URL` to the exact Nuxt origin, such as `http://localhost:3000`. It configures CORS and the destination of account setup and password reset links. CORS also accepts HTTPS origins on `*.vercel.app` and `omnipowersolutions.co.ke` (including its subdomains). See [Email notifications](#email-notifications) for local and production delivery. Allow at least 5 MB for individual uploads in PHP and allow multipart overhead in the PHP and reverse proxy request size limits.
 
 ## Run tests
 

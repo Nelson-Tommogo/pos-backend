@@ -80,6 +80,14 @@ final class ApiSecurityTest extends PostgresCase
             'HTTP_ORIGIN' => 'https://register.example.test', 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
         ]);
         $this->assertSame('https://register.example.test', $allowed->headers->get('Access-Control-Allow-Origin'));
+
+        foreach (['https://pos-preview.vercel.app', 'https://admin.omnipowersolutions.co.ke'] as $origin) {
+            $allowedPattern = $this->request('OPTIONS', 'me', headers: [
+                'HTTP_ORIGIN' => $origin, 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+            ]);
+            $this->assertSame($origin, $allowedPattern->headers->get('Access-Control-Allow-Origin'));
+        }
+
         $denied = $this->request('OPTIONS', 'me', headers: [
             'HTTP_ORIGIN' => 'https://untrusted.example.test', 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
         ]);
