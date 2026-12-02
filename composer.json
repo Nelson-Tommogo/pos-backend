@@ -29,6 +29,7 @@
     },
     "autoload-dev": {
         "psr-4": {
+            "Database\\Seeders\\": "database/seeders/",
             "Tests\\": "tests/"
         }
     }

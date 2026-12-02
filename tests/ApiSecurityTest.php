@@ -3,13 +3,39 @@
 namespace Tests;
 
 use App\Models\User;
+use Database\Seeders\OmnipowerDemoSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 
 final class ApiSecurityTest extends PostgresCase
 {
+    public function testDemoSeederIsIdempotentAndCreatesSampleShopRecords(): void
+    {
+        for ($run = 0; $run < 2; $run++) {
+            $this->assertSame(0, Artisan::call('db:seed', [
+                '--class' => OmnipowerDemoSeeder::class,
+                '--force' => true,
+            ]), Artisan::output());
+        }
+
+        $shopId = DB::table('shops')->where('name', 'Omnipower Demo Shop')->value('id');
+        $this->assertNotNull($shopId);
+        $this->assertSame(2, DB::table('users')->where('shop_id', $shopId)->count());
+        $admin = User::where('email', 'admin@omnipower.test')->firstOrFail();
+        $this->assertTrue(Hash::check('Omnipower-Demo-123!', $admin->password));
+        $this->assertSame(1, DB::table('branches')->where('shop_id', $shopId)->count());
+        $this->assertSame(1, DB::table('registers')->where('shop_id', $shopId)->count());
+        $this->assertSame(4, DB::table('products')->where('shop_id', $shopId)->count());
+        $this->assertSame(4, DB::table('inventory')->where('shop_id', $shopId)->count());
+        $this->assertSame(4, DB::table('stock_movements')->where('shop_id', $shopId)->count());
+        $this->assertSame(1, DB::table('suppliers')->where('shop_id', $shopId)->count());
+        $this->assertSame(2, DB::table('customers')->where('shop_id', $shopId)->count());
+    }
+
     public function testTenantRoleAndBranchBoundaries(): void
     {
         $platform = $this->platform();
