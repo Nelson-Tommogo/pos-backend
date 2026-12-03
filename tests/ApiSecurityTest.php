@@ -31,9 +31,15 @@ final class ApiSecurityTest extends PostgresCase
         $this->assertSame(1, DB::table('registers')->where('shop_id', $shopId)->count());
         $this->assertSame(4, DB::table('products')->where('shop_id', $shopId)->count());
         $this->assertSame(4, DB::table('inventory')->where('shop_id', $shopId)->count());
-        $this->assertSame(4, DB::table('stock_movements')->where('shop_id', $shopId)->count());
+        $this->assertSame(11, DB::table('stock_movements')->where('shop_id', $shopId)->count());
         $this->assertSame(1, DB::table('suppliers')->where('shop_id', $shopId)->count());
         $this->assertSame(2, DB::table('customers')->where('shop_id', $shopId)->count());
+        $this->assertSame(2, DB::table('purchases')->where('shop_id', $shopId)->count());
+        $this->assertSame(1, DB::table('purchases')->where('shop_id', $shopId)->whereNotNull('received_at')->count());
+        $this->assertSame(4, DB::table('sales')->where('shop_id', $shopId)->count());
+        $this->assertSame(4, DB::table('payments')->where('shop_id', $shopId)->count());
+        $this->assertSame(3, DB::table('expenses')->where('shop_id', $shopId)->count());
+        $this->assertSame(18000, DB::table('customers')->where('shop_id', $shopId)->where('email', 'grace@example.test')->value('balance_minor'));
     }
 
     public function testTenantRoleAndBranchBoundaries(): void
