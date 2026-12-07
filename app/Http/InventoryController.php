@@ -11,6 +11,7 @@ class InventoryController
 {
     public function index(Request $request, Workspace $workspace)
     {
+        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::STOCK]));
         $data = $request->validate([
             'branch_id' => 'sometimes|integer',
             'product_id' => 'sometimes|integer',
@@ -50,6 +51,7 @@ class InventoryController
 
     public function show(Workspace $workspace, int $branch, int $product)
     {
+        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::STOCK]));
         $workspace->branch($branch);
 
         return response()->json(DB::table('inventory')->where($this->key($workspace, $branch, $product))->firstOrFail());

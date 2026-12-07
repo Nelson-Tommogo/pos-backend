@@ -168,9 +168,8 @@ class DirectoryController
 
     private function query(Workspace $workspace, string $resource)
     {
+        $workspace->authorizeDirectoryRead($resource);
         if ($resource === 'expenses') {
-            $workspace->authorizeRead(Workspace::FINANCE);
-
             return $workspace->operations('expenses');
         }
 

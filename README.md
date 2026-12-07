@@ -168,6 +168,8 @@ The Nuxt starter's local-storage workflows still require wiring to these endpoin
 
 Each non-administrator shop account requires one branch. Cross-branch transfers, credit limit changes, and credit repayments are shop administrator operations. Catalog and directory records are shared within the shop according to the applicable role permissions. Branch-scoped operations stay within the assigned branch.
 
+These permissions are enforced by the API, not just by frontend navigation: authenticated users can read or mutate only the domains granted to their role. A business administrator can access all branches in their own shop; branch and store managers, cashiers, tellers, accountants, and stock clerks are restricted to their assigned branch for operational records. Managers can see branch staff and shared shop settings, while other roles receive only the directory and operational data needed for their responsibilities. Platform administrators can access platform data and read a selected shop's records; platform analytics can return separate results for every shop. The frontend may use `GET /me` to shape navigation, but the API remains authoritative.
+
 ## API routes
 
 Routes below are relative to `/api/v1`.

@@ -146,6 +146,7 @@ class AdministrationController
 
     public function settings(Workspace $workspace)
     {
+        $workspace->authorizeRead(Workspace::MANAGERS);
         $shop = $workspace->settings();
         $shop->receipt = $this->receiptWithLogoUrl($shop->receipt);
 

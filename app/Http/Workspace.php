@@ -14,6 +14,7 @@ class Workspace
     public const SALES = ['administrator', 'branch_manager', 'store_manager', 'cashier', 'teller'];
     public const STOCK = ['administrator', 'branch_manager', 'store_manager', 'stock_clerk'];
     public const FINANCE = ['administrator', 'branch_manager', 'store_manager', 'accountant'];
+    public const MANAGERS = ['administrator', 'branch_manager', 'store_manager'];
     public const METHODS = ['cash', 'mpesa', 'card', 'bank_transfer'];
 
     public User $user;
@@ -49,6 +50,19 @@ class Workspace
         }
 
         $this->authorize($roles);
+    }
+
+    public function authorizeDirectoryRead(string $resource): void
+    {
+        $roles = match ($resource) {
+            'branches' => self::ROLES,
+            'products' => array_unique([...self::SALES, ...self::STOCK]),
+            'customers' => array_unique([...self::SALES, ...self::FINANCE]),
+            'suppliers' => self::STOCK,
+            'expenses' => self::FINANCE,
+            default => [],
+        };
+        $this->authorizeRead($roles);
     }
 
     public function authorize(array $roles): void

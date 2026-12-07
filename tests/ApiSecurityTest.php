@@ -135,6 +135,68 @@ final class ApiSecurityTest extends PostgresCase
         $this->assertSame([], $this->api(200, 'GET', $query, token: $other)['data']);
     }
 
+    public function testRoleBasedReadAccessAndAssignedBranchScope(): void
+    {
+        $platform = $this->platform();
+        [$admin, $shopId] = $this->shop($platform, 'rbac');
+        $branch = $this->branch($admin, 'Assigned branch');
+        $otherBranch = $this->branch($admin, 'Other branch');
+
+        $createStaff = function (string $role, string $email) use ($admin, $branch): string {
+            $user = $this->api(201, 'POST', 'users', [
+                'name' => ucfirst($role),
+                'email' => $email,
+                'password' => self::PASSWORD,
+                'role' => $role,
+                'branch_id' => $branch,
+            ], $admin);
+
+            return $this->api(200, 'POST', 'auth/login', [
+                'email' => $email,
+                'password' => self::PASSWORD,
+            ])['token'];
+        };
+        $cashier = $createStaff('cashier', 'rbac-cashier@example.test');
+        $stockClerk = $createStaff('stock_clerk', 'rbac-stock@example.test');
+        $accountant = $createStaff('accountant', 'rbac-accountant@example.test');
+        $manager = $createStaff('branch_manager', 'rbac-manager@example.test');
+
+        $this->api(200, 'GET', 'products', token: $cashier);
+        $this->api(200, 'GET', 'customers', token: $cashier);
+        $this->api(200, 'GET', 'inventory', token: $cashier);
+        $this->api(403, 'GET', 'suppliers', token: $cashier);
+        $this->api(403, 'GET', 'expenses', token: $cashier);
+        $this->api(403, 'GET', 'settings', token: $cashier);
+        $this->api(200, 'GET', 'receipt-settings', token: $cashier);
+        $this->api(403, 'GET', 'analytics', token: $cashier);
+
+        $this->api(200, 'GET', 'products', token: $stockClerk);
+        $this->api(200, 'GET', 'suppliers', token: $stockClerk);
+        $this->api(200, 'GET', 'inventory', token: $stockClerk);
+        $this->api(200, 'GET', 'purchases', token: $stockClerk);
+        $this->api(403, 'GET', 'customers', token: $stockClerk);
+        $this->api(403, 'GET', 'sales', token: $stockClerk);
+        $this->api(403, 'GET', 'expenses', token: $stockClerk);
+
+        $this->api(200, 'GET', 'sales', token: $accountant);
+        $this->api(200, 'GET', 'payments', token: $accountant);
+        $this->api(200, 'GET', 'purchases', token: $accountant);
+        $this->api(200, 'GET', 'expenses', token: $accountant);
+        $this->api(200, 'GET', 'analytics', token: $accountant);
+        $this->api(403, 'GET', 'products', token: $accountant);
+        $this->api(403, 'GET', 'inventory', token: $accountant);
+        $this->api(403, 'GET', 'suppliers', token: $accountant);
+
+        $visibleBranches = $this->api(200, 'GET', 'branches', token: $manager)['data'];
+        $this->assertSame([$branch], array_column($visibleBranches, 'id'));
+        $this->api(200, 'GET', 'settings', token: $manager);
+        $this->api(200, 'GET', 'analytics', token: $manager);
+        $this->api(404, 'GET', "branches/$otherBranch", token: $manager);
+        $this->api(403, 'GET', 'shops', token: $manager);
+
+        $this->assertSame($shopId, DB::table('users')->where('email', 'rbac-manager@example.test')->value('shop_id'));
+    }
+
     public function testResetLinksAreSingleUseAndRevokeAccessTokens(): void
     {
         [$token, , $email] = $this->shop($this->platform());
