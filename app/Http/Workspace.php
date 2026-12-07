@@ -19,10 +19,16 @@ class Workspace
     public User $user;
     public int $shop;
 
-    public function __construct(Request $request)
+    public function __construct(Request $request, ?int $shopId = null)
     {
         $this->user = $request->user();
         if ($this->user->role === 'platform_admin') {
+            if ($shopId !== null) {
+                $this->shop = $shopId;
+
+                return;
+            }
+
             $data = $request->validate([
                 'shop_id' => 'required|integer|min:1|exists:shops,id',
             ]);
@@ -31,6 +37,7 @@ class Workspace
             return;
         }
 
+        abort_if($shopId !== null, 403);
         abort_unless($this->user->shop_id, 403);
         $this->shop = $this->user->shop_id;
     }
