@@ -68,7 +68,7 @@ For a local demo shop with a branch, register, administrator, cashier, products,
 php artisan db:seed
 ```
 
-The demo accounts are `admin@omnipower.test` and `cashier@omnipower.test`, both with password `Omnipower-Demo-123!`. Demo seeding is idempotent and is blocked outside local and testing environments. Change these local-only passwords before exposing the app to a network.
+The demo accounts are `admin@omnipower.test` (platform super admin), `shopadmin@omnipower.test` (demo shop business administrator), and `cashier@omnipower.test`; all use password `Omnipower-Demo-123!`. Demo seeding is idempotent and is blocked outside local and testing environments. Change these local-only passwords before exposing the app to a network.
 
 Set `FRONTEND_URL` to the exact Nuxt origin, such as `http://localhost:3000`. It configures CORS and the destination of account setup and password reset links. CORS also accepts HTTPS origins on `*.vercel.app` and `omnipowersolutions.co.ke` (including its subdomains). See [Email notifications](#email-notifications) for local and production delivery. Allow at least 5 MB for individual uploads in PHP and allow multipart overhead in the PHP and reverse proxy request size limits.
 

@@ -22,10 +22,11 @@ The root page at `http://127.0.0.1:8000/` displays `Omnipower POS Server is runn
 
 | Role | Email | Password |
 | --- | --- | --- |
-| Shop administrator | `admin@omnipower.test` | `Omnipower-Demo-123!` |
+| Platform super admin | `admin@omnipower.test` | `Omnipower-Demo-123!` |
+| Demo shop business administrator | `shopadmin@omnipower.test` | `Omnipower-Demo-123!` |
 | Cashier | `cashier@omnipower.test` | `Omnipower-Demo-123!` |
 
-The seeder creates four products with opening and received-purchase stock movements, two purchase orders (one received and one pending), four sample sales with cash, M-Pesa, card, and credit payments, three expenses, a supplier, and two customers. The credit sale creates an outstanding customer balance. Seeding is safe to rerun and only works in local or testing environments. The demo credentials are for local testing only; do not expose them on a public deployment.
+Use the platform super admin for `/shops`, `/shops/{shop}/administrators`, and other platform-only endpoints. The separate business administrator belongs to the demo shop and manages that shop's operations. The seeder creates four products with opening and received-purchase stock movements, two purchase orders (one received and one pending), four sample sales with cash, M-Pesa, card, and credit payments, three expenses, a supplier, and two customers. The credit sale creates an outstanding customer balance. Seeding is safe to rerun and only works in local or testing environments. The demo credentials are for local testing only; do not expose them on a public deployment.
 
 ## Frontend connection
 

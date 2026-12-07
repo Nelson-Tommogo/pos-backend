@@ -12,6 +12,7 @@ final class OmnipowerDemoSeeder extends Seeder
 {
     private const SHOP_NAME = 'Omnipower Demo Shop';
     private const ADMIN_EMAIL = 'admin@omnipower.test';
+    private const SHOP_ADMIN_EMAIL = 'shopadmin@omnipower.test';
     private const CASHIER_EMAIL = 'cashier@omnipower.test';
     private const DEMO_PASSWORD = 'Omnipower-Demo-123!';
 
@@ -22,27 +23,34 @@ final class OmnipowerDemoSeeder extends Seeder
         }
 
         DB::transaction(function (): void {
-            $admin = User::where('email', self::ADMIN_EMAIL)->first();
+            $platformAdmin = User::where('email', self::ADMIN_EMAIL)->first();
+            $legacyAdmin = null;
+            $shopId = DB::table('shops')->where('name', self::SHOP_NAME)->value('id');
 
-            if ($admin === null) {
-                $shopId = DB::table('shops')->insertGetId(['name' => self::SHOP_NAME]);
-                $admin = User::create([
-                    'shop_id' => $shopId,
-                    'name' => 'Demo Administrator',
-                    'email' => self::ADMIN_EMAIL,
-                    'password' => self::DEMO_PASSWORD,
-                    'role' => 'administrator',
-                ]);
-            } elseif (
-                $admin->role !== 'administrator'
-                || $admin->shop_id === null
-                || $admin->branch_id !== null
-                || DB::table('shops')->where('id', $admin->shop_id)->value('name') !== self::SHOP_NAME
-            ) {
-                throw new RuntimeException('The demo administrator email is already used by a different account.');
+            if ($platformAdmin?->role === 'administrator'
+                && $platformAdmin->shop_id !== null
+                && $platformAdmin->branch_id === null
+                && (int) $platformAdmin->shop_id === (int) $shopId) {
+                $legacyAdmin = $platformAdmin;
+            } elseif ($platformAdmin !== null
+                && ($platformAdmin->role !== 'platform_admin' || $platformAdmin->shop_id !== null || $platformAdmin->branch_id !== null)) {
+                throw new RuntimeException('The demo platform administrator email is already used by a different account.');
             }
 
-            $shopId = (int) $admin->shop_id;
+            if ($shopId === null) {
+                $shopId = DB::table('shops')->insertGetId(['name' => self::SHOP_NAME]);
+            }
+            $shopId = (int) $shopId;
+
+            if ($platformAdmin === null) {
+                $platformAdmin = User::create([
+                    'name' => 'Omnipower Platform Administrator',
+                    'email' => self::ADMIN_EMAIL,
+                    'password' => self::DEMO_PASSWORD,
+                    'role' => 'platform_admin',
+                ]);
+            }
+
             $branchName = 'Main Branch';
             DB::table('branches')->insertOrIgnore([
                 'shop_id' => $shopId,
@@ -53,6 +61,40 @@ final class OmnipowerDemoSeeder extends Seeder
                 ->where('shop_id', $shopId)
                 ->where('name', $branchName)
                 ->value('id');
+
+            $businessAdmin = User::where('email', self::SHOP_ADMIN_EMAIL)->first();
+            if ($businessAdmin === null) {
+                $businessAdmin = User::create([
+                    'shop_id' => $shopId,
+                    'name' => 'Demo Business Administrator',
+                    'email' => self::SHOP_ADMIN_EMAIL,
+                    'password' => self::DEMO_PASSWORD,
+                    'role' => 'administrator',
+                ]);
+            } elseif (
+                $businessAdmin->role !== 'administrator'
+                || (int) $businessAdmin->shop_id !== $shopId
+                || $businessAdmin->branch_id !== null
+            ) {
+                throw new RuntimeException('The demo business administrator email is already used by a different account.');
+            }
+
+            if ($legacyAdmin !== null) {
+                foreach (['sales', 'payments', 'register_shifts', 'shift_cash_movements', 'sale_returns'] as $table) {
+                    if (DB::table($table)->where('shop_id', $shopId)->where('user_id', $legacyAdmin->id)->exists()) {
+                        throw new RuntimeException("Cannot promote the legacy demo administrator while {$table} records reference the account.");
+                    }
+                }
+                DB::table('stock_movements')
+                    ->where('shop_id', $shopId)
+                    ->where('user_id', $legacyAdmin->id)
+                    ->update(['user_id' => $businessAdmin->id]);
+                $legacyAdmin->forceFill([
+                    'shop_id' => null,
+                    'branch_id' => null,
+                    'role' => 'platform_admin',
+                ])->save();
+            }
 
             $cashier = User::where('email', self::CASHIER_EMAIL)->first();
             if ($cashier === null) {
@@ -147,7 +189,7 @@ final class OmnipowerDemoSeeder extends Seeder
 
                 if ($inserted === 1 && $quantity > 0) {
                     DB::table('stock_movements')->insert($inventoryKey + [
-                        'user_id' => $admin->id,
+                        'user_id' => $businessAdmin->id,
                         'delta' => $quantity,
                         'reason' => 'adjustment',
                         'note' => 'Opening stock from demo seed',
@@ -163,7 +205,7 @@ final class OmnipowerDemoSeeder extends Seeder
                 ->where('shop_id', $shopId)
                 ->whereIn('email', ['grace@example.test', 'peter@example.test'])
                 ->pluck('id', 'email');
-            $this->seedPurchases($shopId, $branchId, $admin->id, $supplierId, $productIds);
+            $this->seedPurchases($shopId, $branchId, $businessAdmin->id, $supplierId, $productIds);
             $this->seedExpenses($shopId, $branchId);
             $this->seedSales($shopId, $branchId, $cashier->id, $customerIds, $productIds);
         });

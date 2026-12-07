@@ -26,7 +26,14 @@ final class ApiSecurityTest extends PostgresCase
         $this->assertNotNull($shopId);
         $this->assertSame(2, DB::table('users')->where('shop_id', $shopId)->count());
         $admin = User::where('email', 'admin@omnipower.test')->firstOrFail();
+        $this->assertSame('platform_admin', $admin->role);
+        $this->assertNull($admin->shop_id);
         $this->assertTrue(Hash::check('Omnipower-Demo-123!', $admin->password));
+        $this->assertCount(1, $this->api(200, 'GET', 'shops', token: $admin->createToken('test')->plainTextToken)['data']);
+        $businessAdmin = User::where('email', 'shopadmin@omnipower.test')->firstOrFail();
+        $this->assertSame('administrator', $businessAdmin->role);
+        $this->assertSame($shopId, $businessAdmin->shop_id);
+        $this->api(403, 'GET', 'shops', token: $businessAdmin->createToken('test')->plainTextToken);
         $this->assertSame(1, DB::table('branches')->where('shop_id', $shopId)->count());
         $this->assertSame(1, DB::table('registers')->where('shop_id', $shopId)->count());
         $this->assertSame(4, DB::table('products')->where('shop_id', $shopId)->count());
