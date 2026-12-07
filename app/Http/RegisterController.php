@@ -10,10 +10,11 @@ class RegisterController
 {
     public function index(Workspace $workspace)
     {
-        $workspace->authorize(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
+        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
 
         $registers = $workspace->operations('registers');
-        if (! in_array($workspace->user->role, ['administrator', 'branch_manager', 'store_manager'], true)) {
+        if ($workspace->user->role !== 'platform_admin'
+            && ! in_array($workspace->user->role, ['administrator', 'branch_manager', 'store_manager'], true)) {
             $registers->where('assigned_user_id', $workspace->user->id);
         }
 
@@ -287,6 +288,10 @@ class RegisterController
 
     private function authorizeShiftReadAccess(Workspace $workspace, object $shift): void
     {
+        if ($workspace->user->role === 'platform_admin') {
+            return;
+        }
+
         if ($workspace->user->branch_id !== null) {
             abort_unless($workspace->user->branch_id === $shift->branch_id, 403);
         }

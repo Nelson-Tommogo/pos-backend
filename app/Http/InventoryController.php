@@ -57,7 +57,7 @@ class InventoryController
 
     public function movements(Workspace $workspace)
     {
-        $workspace->authorize(Workspace::STOCK);
+        $workspace->authorizeRead(Workspace::STOCK);
 
         return $workspace->operations('stock_movements')->orderByDesc('id')->paginate(50);
     }

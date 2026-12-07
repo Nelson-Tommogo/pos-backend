@@ -68,7 +68,7 @@ class AdministrationController
 
     public function team(Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorize(['administrator', 'branch_manager', 'store_manager']);
+        $workspace->authorizeRead(['administrator', 'branch_manager', 'store_manager']);
         $query = User::where('shop_id', $workspace->shop);
         if ($workspace->user->branch_id !== null) {
             $query->where('branch_id', $workspace->user->branch_id);

@@ -10,7 +10,7 @@ class ReturnsController
 {
     public function index(Workspace $workspace, int $sale)
     {
-        $workspace->authorize(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
+        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
         $workspace->operations('sales')->where('id', $sale)->firstOrFail();
 
         return $workspace->operations('sale_returns')->where('sale_id', $sale)->orderByDesc('id')->paginate(50)

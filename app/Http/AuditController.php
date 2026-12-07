@@ -19,12 +19,17 @@ class AuditController
             'actor_id' => 'sometimes|required|integer|min:1',
             'action' => 'sometimes|required|string|max:100',
             'branch_id' => 'sometimes|required|integer|min:1',
+            'shop_id' => 'sometimes|required|integer|min:1|exists:shops,id',
             'subject_type' => 'sometimes|required|string|max:40',
             'subject_id' => 'sometimes|required|integer|min:1',
         ]);
         $query = DB::table('audit_events');
         if ($actor->role === 'platform_admin') {
-            $query->where('actor_role', 'platform_admin');
+            if (isset($data['shop_id'])) {
+                $query->where('shop_id', $data['shop_id']);
+            } else {
+                $query->where('actor_role', 'platform_admin');
+            }
         } else {
             $query->where('shop_id', $actor->shop_id);
         }

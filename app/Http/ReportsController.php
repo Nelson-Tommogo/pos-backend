@@ -11,7 +11,7 @@ class ReportsController
 {
     public function index(Request $request, Workspace $workspace): array
     {
-        $workspace->authorize(Workspace::FINANCE);
+        $workspace->authorizeRead(Workspace::FINANCE);
         $data = $request->validate([
             'from' => 'sometimes|required|date_format:Y-m-d',
             'to' => 'sometimes|required|date_format:Y-m-d',

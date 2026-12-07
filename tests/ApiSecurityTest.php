@@ -29,11 +29,18 @@ final class ApiSecurityTest extends PostgresCase
         $this->assertSame('platform_admin', $admin->role);
         $this->assertNull($admin->shop_id);
         $this->assertTrue(Hash::check('Omnipower-Demo-123!', $admin->password));
-        $this->assertCount(1, $this->api(200, 'GET', 'shops', token: $admin->createToken('test')->plainTextToken)['data']);
+        $platformToken = $admin->createToken('test')->plainTextToken;
+        $this->assertCount(1, $this->api(200, 'GET', 'shops', token: $platformToken)['data']);
+        $this->assertCount(4, $this->api(200, 'GET', "sales?shop_id=$shopId", token: $platformToken)['data']);
+        $this->assertSame(4, $this->api(200, 'GET', "analytics?shop_id=$shopId", token: $platformToken)['totals']['sale_count']);
+        $this->assertCount(4, $this->api(200, 'GET', "payments?shop_id=$shopId", token: $platformToken)['data']);
+        $this->assertCount(2, $this->api(200, 'GET', "purchases?shop_id=$shopId", token: $platformToken)['data']);
         $businessAdmin = User::where('email', 'shopadmin@omnipower.test')->firstOrFail();
         $this->assertSame('administrator', $businessAdmin->role);
         $this->assertSame($shopId, $businessAdmin->shop_id);
-        $this->api(403, 'GET', 'shops', token: $businessAdmin->createToken('test')->plainTextToken);
+        $businessToken = $businessAdmin->createToken('test')->plainTextToken;
+        $this->api(403, 'GET', 'shops', token: $businessToken);
+        $this->assertCount(4, $this->api(200, 'GET', "sales?shop_id=999999", token: $businessToken)['data']);
         $this->assertSame(1, DB::table('branches')->where('shop_id', $shopId)->count());
         $this->assertSame(1, DB::table('registers')->where('shop_id', $shopId)->count());
         $this->assertSame(4, DB::table('products')->where('shop_id', $shopId)->count());
@@ -59,7 +66,11 @@ final class ApiSecurityTest extends PostgresCase
         [$cashier] = $this->cashier($admin, $branch);
 
         $this->api(401, 'GET', 'me');
-        $this->api(403, 'GET', 'products', token: $platform);
+        $this->api(422, 'GET', 'products', token: $platform);
+        $this->assertSame([], $this->api(200, 'GET', "products?shop_id=$shopId", token: $platform)['data']);
+        $this->api(403, 'POST', "products?shop_id=$shopId", [
+            'name' => 'Platform write attempt', 'sku' => 'PLATFORM-1', 'price_minor' => 100, 'cost_minor' => 50,
+        ], $platform);
         $this->api(403, 'GET', 'analytics', token: $cashier);
         $this->api(403, 'GET', 'audit-events', token: $cashier);
         $this->api(403, 'GET', "inventory/$second/1", token: $cashier);

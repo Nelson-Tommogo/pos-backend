@@ -13,7 +13,7 @@ class SalesController
 {
     public function index(Request $request, Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorize(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
+        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
         $query = $workspace->operations('sales');
         if ($id !== null) {
             return response()->json($this->receipt($workspace, $query->where('id', $id)->firstOrFail()));

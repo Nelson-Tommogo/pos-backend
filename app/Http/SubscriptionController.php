@@ -47,7 +47,7 @@ class SubscriptionController
 
     public function status(Workspace $workspace): array
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizeRead(['administrator']);
         $subscription = $workspace->records('shop_subscriptions')->first();
 
         return [
@@ -58,7 +58,7 @@ class SubscriptionController
 
     public function invoices(Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizeRead(['administrator']);
         $query = $workspace->records('subscription_invoices');
         if ($id === null) {
             return $query->orderByDesc('id')->paginate(50);

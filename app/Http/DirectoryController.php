@@ -169,7 +169,7 @@ class DirectoryController
     private function query(Workspace $workspace, string $resource)
     {
         if ($resource === 'expenses') {
-            $workspace->authorize(Workspace::FINANCE);
+            $workspace->authorizeRead(Workspace::FINANCE);
 
             return $workspace->operations('expenses');
         }

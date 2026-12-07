@@ -22,8 +22,26 @@ class Workspace
     public function __construct(Request $request)
     {
         $this->user = $request->user();
+        if ($this->user->role === 'platform_admin') {
+            $data = $request->validate([
+                'shop_id' => 'required|integer|min:1|exists:shops,id',
+            ]);
+            $this->shop = (int) $data['shop_id'];
+
+            return;
+        }
+
         abort_unless($this->user->shop_id, 403);
         $this->shop = $this->user->shop_id;
+    }
+
+    public function authorizeRead(array $roles): void
+    {
+        if ($this->user->role === 'platform_admin') {
+            return;
+        }
+
+        $this->authorize($roles);
     }
 
     public function authorize(array $roles): void

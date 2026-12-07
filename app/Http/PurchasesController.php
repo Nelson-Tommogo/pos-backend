@@ -9,7 +9,7 @@ class PurchasesController
 {
     public function index(Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorize(array_unique([...Workspace::STOCK, ...Workspace::FINANCE]));
+        $workspace->authorizeRead(array_unique([...Workspace::STOCK, ...Workspace::FINANCE]));
         $query = $workspace->operations('purchases');
         if ($id !== null) {
             return response()->json($this->purchase($query->where('id', $id)->firstOrFail()));

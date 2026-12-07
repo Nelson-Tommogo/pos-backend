@@ -11,7 +11,7 @@ class PaymentsController
 {
     public function index(Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorize(Workspace::FINANCE);
+        $workspace->authorizeRead(Workspace::FINANCE);
         $query = $workspace->operations('payments');
 
         return $id === null ? $query->orderByDesc('id')->paginate(50) : response()->json($query->where('id', $id)->firstOrFail());
@@ -19,7 +19,7 @@ class PaymentsController
 
     public function creditCustomers(Workspace $workspace)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizeRead(['administrator']);
 
         return $workspace->records('customers')->where('credit_limit_minor', '>', 0)->orderBy('id')->paginate(50);
     }
