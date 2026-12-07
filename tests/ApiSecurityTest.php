@@ -33,7 +33,11 @@ final class ApiSecurityTest extends PostgresCase
         $this->assertCount(1, $this->api(200, 'GET', 'shops', token: $platformToken)['data']);
         $this->api(422, 'GET', 'sales', token: $platformToken);
         $this->assertCount(4, $this->api(200, 'GET', "sales?shop_id=$shopId", token: $platformToken)['data']);
-        $this->assertSame(4, $this->api(200, 'GET', "analytics?shop_id=$shopId", token: $platformToken)['totals']['sale_count']);
+        $allAnalytics = $this->api(200, 'GET', 'analytics', token: $platformToken);
+        $this->assertCount(1, $allAnalytics['shops']);
+        $this->assertSame(4, $allAnalytics['shops'][0]['totals']['sale_count']);
+        $shopAnalytics = $this->api(200, 'GET', "analytics?shop_id=$shopId", token: $platformToken);
+        $this->assertSame(4, $shopAnalytics['shops'][0]['totals']['sale_count']);
         $this->assertCount(4, $this->api(200, 'GET', "payments?shop_id=$shopId", token: $platformToken)['data']);
         $this->assertCount(2, $this->api(200, 'GET', "purchases?shop_id=$shopId", token: $platformToken)['data']);
         $this->assertCount(4, $this->api(200, 'GET', "products?shop_id=$shopId", token: $platformToken)['data']);
@@ -67,6 +71,31 @@ final class ApiSecurityTest extends PostgresCase
         $this->assertSame(4, DB::table('payments')->where('shop_id', $shopId)->count());
         $this->assertSame(3, DB::table('expenses')->where('shop_id', $shopId)->count());
         $this->assertSame(18000, DB::table('customers')->where('shop_id', $shopId)->where('email', 'grace@example.test')->value('balance_minor'));
+    }
+
+    public function testPlatformAnalyticsGroupsCurrenciesAndAcceptsShopAndBranchFilters(): void
+    {
+        $platform = $this->platform();
+        [$firstAdmin, $firstShopId] = $this->shop($platform, 'first');
+        [$secondAdmin, $secondShopId] = $this->shop($platform, 'second');
+        $this->api(200, 'PATCH', 'settings', ['currency' => 'USD'], $secondAdmin);
+        $firstBranch = $this->branch($firstAdmin, 'First branch');
+        $secondBranch = $this->branch($secondAdmin, 'Second branch');
+
+        $all = $this->api(200, 'GET', 'analytics', token: $platform);
+        $this->assertCount(2, $all['shops']);
+        $this->assertSame(['KES', 'USD'], array_column($all['shops'], 'currency'));
+        $this->assertSame([$firstShopId, $secondShopId], array_column($all['shops'], 'shop_id'));
+
+        $selected = $this->api(200, 'GET', "analytics?shop_id=$secondShopId", token: $platform);
+        $this->assertCount(1, $selected['shops']);
+        $this->assertSame('USD', $selected['shops'][0]['currency']);
+
+        $branchFiltered = $this->api(200, 'GET', "analytics?branch_id=$firstBranch", token: $platform);
+        $this->assertCount(1, $branchFiltered['shops']);
+        $this->assertSame($firstShopId, $branchFiltered['shops'][0]['shop_id']);
+        $this->api(422, 'GET', "analytics?shop_id=$firstShopId&branch_id=$secondBranch", token: $platform);
+        $this->api(422, 'GET', 'analytics?product_id=999999', token: $platform);
     }
 
     public function testTenantRoleAndBranchBoundaries(): void

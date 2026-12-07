@@ -5,21 +5,37 @@ namespace App\Http;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class ReportsController
 {
-    public function index(Request $request, Workspace $workspace): array
+    public function index(Request $request): array
     {
-        $workspace->authorizeRead(Workspace::FINANCE);
-        $data = $request->validate([
+        $isPlatformAdmin = $request->user()->role === 'platform_admin';
+        $workspace = $isPlatformAdmin ? null : new Workspace($request);
+        $rules = [
             'from' => 'sometimes|required|date_format:Y-m-d',
             'to' => 'sometimes|required|date_format:Y-m-d',
-            'branch_id' => 'sometimes|required|integer',
+            'branch_id' => ['sometimes', 'required', 'integer', Rule::exists('branches', 'id')],
             'timezone' => 'sometimes|required|timezone',
             'from_at' => 'sometimes|required|date_format:Y-m-d\TH:i:sP',
             'to_at' => 'sometimes|required|date_format:Y-m-d\TH:i:sP',
-        ] + SaleFilters::rules($workspace));
+        ];
+
+        if ($isPlatformAdmin) {
+            $rules += [
+                'shop_id' => ['sometimes', 'required', 'integer', Rule::exists('shops', 'id')],
+                'salesperson_id' => ['sometimes', 'required', 'integer', Rule::exists('users', 'id')],
+                'customer_id' => ['sometimes', 'required', 'integer', Rule::exists('customers', 'id')],
+                'product_id' => ['sometimes', 'required', 'integer', Rule::exists('products', 'id')],
+                'payment_method' => ['sometimes', 'required', Rule::in([...Workspace::METHODS, 'credit'])],
+            ];
+        } else {
+            $rules += SaleFilters::rules($workspace);
+        }
+
+        $data = $request->validate($rules);
         $zone = $data['timezone'] ?? 'Africa/Nairobi';
         $today = CarbonImmutable::today($zone);
         $precise = isset($data['from_at']) || isset($data['to_at']);
@@ -35,9 +51,53 @@ class ReportsController
         if ($end <= $start || $end > $start->addDays(366)) {
             throw ValidationException::withMessages([$precise ? 'to_at' : 'to' => 'Choose an ordered range of at most 366 days.']);
         }
+
         $from = $start->toDateString();
         $to = $end->subSecond()->toDateString();
         $range = [$start->utc(), $end->utc()];
+
+        if (! $isPlatformAdmin) {
+            $workspace->authorizeRead(Workspace::FINANCE);
+
+            return $this->shopReport($workspace, $data, $zone, $from, $to, $range);
+        }
+
+        $shops = DB::table('shops')->select('id', 'name')->orderBy('id');
+        if (isset($data['shop_id'])) {
+            $shops->where('id', $data['shop_id']);
+        }
+        if (isset($data['branch_id'])) {
+            $branchShopId = (int) DB::table('branches')->where('id', $data['branch_id'])->value('shop_id');
+            if (isset($data['shop_id']) && (int) $data['shop_id'] !== $branchShopId) {
+                throw ValidationException::withMessages([
+                    'branch_id' => 'The branch does not belong to the selected shop.',
+                ]);
+            }
+            $shops->where('id', $branchShopId);
+        }
+
+        $reports = [];
+        foreach ($shops->get() as $shop) {
+            $shopWorkspace = new Workspace($request, (int) $shop->id);
+            $reports[] = [
+                'shop_id' => (int) $shop->id,
+                'shop_name' => $shop->name,
+                ...$this->shopReport($shopWorkspace, $data, $zone, $from, $to, $range),
+            ];
+        }
+
+        return [
+            'from' => $from,
+            'to' => $to,
+            'from_at' => $range[0]->toIso8601String(),
+            'to_at' => $range[1]->toIso8601String(),
+            'timezone' => $zone,
+            'shops' => $reports,
+        ];
+    }
+
+    private function shopReport(Workspace $workspace, array $data, string $zone, string $from, string $to, array $range): array
+    {
         $branch = isset($data['branch_id']) ? $workspace->branch($data['branch_id']) : null;
         $sales = $workspace->operations('sales');
         $payments = $workspace->operations('payments');
