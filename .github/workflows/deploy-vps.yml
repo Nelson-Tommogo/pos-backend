@@ -1,0 +1,64 @@
+name: Deploy POS Backend
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'backend/**'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: './backend/package-lock.json'
+
+      - name: Install & Build
+        working-directory: ./backend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Archive Production Artifacts
+        working-directory: ./backend
+        run: |
+          tar -czf ../deployment.tar.gz . package.json package-lock.json
+
+      - name: Setup SSH Key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.VPS_SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+      - name: Upload and Deploy via SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          scp -i ~/.ssh/id_ed25519 deployment.tar.gz $VPS_USER@$VPS_HOST:/tmp/backend.tar.gz
+          
+          ssh -i ~/.ssh/id_ed25519 $VPS_USER@$VPS_HOST << 'EOF'
+            set -e
+            RELEASE_DIR="/var/www/pos-backend/releases/$(date +%s)"
+            mkdir -p $RELEASE_DIR
+            tar -xzf /tmp/backend.tar.gz -C $RELEASE_DIR
+            ln -sfn $RELEASE_DIR /var/www/pos-backend/current
+            
+            cd /var/www/pos-backend/current
+            npm ci --omit=dev
+            
+            pm2 delete pos-backend || true
+            PORT=4001 pm2 start "npm" --name "pos-backend" -- start
+            pm2 save
+            
+            ls -dt /var/www/pos-backend/releases/* | tail -n +4 | xargs rm -rf || true
+            rm /tmp/backend.tar.gz
+          EOF
