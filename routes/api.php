@@ -13,6 +13,7 @@ use App\Http\PurchasesController;
 use App\Http\RegisterController;
 use App\Http\ReportsController;
 use App\Http\ReturnsController;
+use App\Http\SalePaymentIntentsController;
 use App\Http\SalesController;
 use App\Http\SubscriptionController;
 use Illuminate\Http\Request;
@@ -25,6 +26,8 @@ foreach (['id', 'shop', 'customer', 'invoice', 'attempt', 'branch', 'product', '
 Route::prefix('v1')->group(function (): void {
     Route::post('billing/mpesa/callback', [SubscriptionController::class, 'callback'])
         ->middleware('throttle:120,1,mpesa-callback:');
+    Route::post('payments/mpesa/callback', [SalePaymentIntentsController::class, 'callback'])
+        ->middleware('throttle:120,1,pos-mpesa-callback:');
 
     Route::middleware('throttle:10,1')->group(function (): void {
         Route::post('auth/login', [AuthController::class, 'login']);
@@ -83,6 +86,13 @@ Route::prefix('v1')->group(function (): void {
         Route::patch('purchases/{id}', [PurchasesController::class, 'save'])->middleware(AuditMutation::class.':purchase.update,purchase');
         Route::post('purchases/{id}/receive', [PurchasesController::class, 'receive'])->middleware(AuditMutation::class.':purchase.receive,purchase');
 
+        Route::post('sales/payment-intents', [SalePaymentIntentsController::class, 'create'])
+            ->middleware('throttle:5,1,pos-mpesa-start:')
+            ->middleware(AuditMutation::class.':payment_intent.create,payment_intent');
+        Route::get('sales/payment-intents/{attempt}', [SalePaymentIntentsController::class, 'show']);
+        Route::post('sales/payment-intents/{attempt}/reconcile', [SalePaymentIntentsController::class, 'reconcile'])
+            ->middleware('throttle:15,1,pos-mpesa-reconcile:')
+            ->middleware(AuditMutation::class.':payment_intent.reconcile,payment_intent');
         Route::post('sales/checkout', [SalesController::class, 'checkout'])->middleware(AuditMutation::class.':sale.checkout,sale');
         Route::get('sales/{sale}/returns', [ReturnsController::class, 'index']);
         Route::post('sales/{sale}/returns', [ReturnsController::class, 'create'])->middleware(AuditMutation::class.':sale.return,sale_return');

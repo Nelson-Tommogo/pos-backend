@@ -52,6 +52,21 @@ Artisan::command('pos:reconcile-subscriptions', function (): int {
 
 \Illuminate\Support\Facades\Schedule::command('pos:reconcile-subscriptions')->everyMinute()->withoutOverlapping(10);
 
+Artisan::command('pos:reconcile-sale-payments', function (): int {
+    $payments = app(\App\Billing\SalePaymentIntents::class);
+    $payments->expireStale();
+    if (app(\App\Billing\Daraja::class)->configured()) {
+        $count = $payments->reconcilePending();
+        $this->info("Checked {$count} POS M-Pesa payment intents.");
+    } else {
+        $this->info('M-Pesa is unavailable; expired POS reservations were released where safe.');
+    }
+
+    return 0;
+})->purpose('Reconcile POS M-Pesa intents and release expired inventory reservations');
+
+\Illuminate\Support\Facades\Schedule::command('pos:reconcile-sale-payments')->everyMinute()->withoutOverlapping(10);
+
 Artisan::command('pos:send-daily-report', function (): int {
     $date = CarbonImmutable::yesterday('Africa/Nairobi')->toDateString();
     $queued = 0;
