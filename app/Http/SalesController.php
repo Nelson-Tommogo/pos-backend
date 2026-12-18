@@ -108,11 +108,22 @@ class SalesController
             'product_id' => (int) $item['product_id'],
             'quantity' => (int) $item['quantity'],
         ], $data['items']);
+        if (isset($data['gift_card_code'])) {
+            $data['gift_card_code'] = strtoupper($data['gift_card_code']);
+        }
+        if (isset($data['tenders'])) {
+            foreach ($data['tenders'] as &$tender) {
+                if (isset($tender['gift_card_code'])) {
+                    $tender['gift_card_code'] = strtoupper($tender['gift_card_code']);
+                }
+            }
+            unset($tender);
+        }
         $customerDetails = $data['customer'] ?? [];
         ksort($customerDetails);
         $hashData = [
             $branch, (int) ($data['customer_id'] ?? 0), $customerDetails, $data['items'],
-            $data['method'] ?? null, $data['reference'] ?? null,
+            $data['method'] ?? null, $data['reference'] ?? null, $data['gift_card_code'] ?? null,
         ];
         if (isset($data['tenders'])) {
             $hashData[] = $data['tenders'];

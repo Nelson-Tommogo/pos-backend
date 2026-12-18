@@ -216,7 +216,7 @@ Checkout body:
 }
 ```
 
-Accepted tender methods: `cash`, `mpesa`, `card`, `bank_transfer`, `credit`. Use either a single `method` (optionally with `reference`) or `tenders` as an array of `{ "method", "amount_minor", "reference" }`; tender amounts must add up to the total calculated by the API. Credit sales also need `customer_id`. The API controls price, tax, totals, and stock deduction. If an active register exists for the branch, checkout requires that user's open `shift_id`.
+Immediate checkout tender methods are `cash`, `card`, `bank_transfer`, `credit`, and `gift_card`. Use either a single `method` (optionally with `reference`) or `tenders` as an array of `{ "method", "amount_minor", "reference" }`; gift-card tenders additionally require `gift_card_code`. Tender amounts must add up to the total calculated by the API. Credit sales also need `customer_id`. M-Pesa must use the payment-intent flow below; direct unverified `mpesa` tenders are rejected. The API controls price, tax, totals, and stock deduction. If an active register exists for the branch, checkout requires that user's open `shift_id`.
 
 Managers (`administrator`, `branch_manager`, or `store_manager`) may supply an optional order-level `discount_minor`. It cannot exceed the item subtotal, is applied before tax, and is included in the idempotency hash. Cashiers cannot submit discounts. A customer returned by the customer directory includes `loyalty_points`; checkout may supply `customer_id` and `loyalty_points_redeemed`. The API earns one point per 100 minor units of item subtotal after discounts (rounded down), and redeems one point for one minor unit before tax. Redemption requires sufficient customer points and cannot exceed the remaining item subtotal. Partial/full returns proportionally restore redeemed points and reverse earned points. If previously earned points have already been spent, a return can make the balance negative; points cannot be redeemed until future earnings bring it positive.
 
@@ -289,7 +289,7 @@ Repayment is posted to `/credit-customers/{customer}/repayments`; the amount can
 
 Report filters include `from`, `to`, `timezone`, `branch_id`, `salesperson_id`, `customer_id`, `product_id`, and `payment_method`. Use either date filters or both `from_at` and `to_at` timestamps; timestamps include seconds and a UTC offset, and the end is exclusive. Default timezone is `Africa/Nairobi`.
 
-Subscription billing requires configured Daraja credentials and a reachable HTTPS callback URL. Retail checkout `method: "mpesa"` only records a tender; it does not initiate a retail STK Push.
+Subscription billing and retail M-Pesa intents require configured Daraja credentials and a reachable HTTPS callback URL. Retail checkout `method: "mpesa"` is rejected; use `POST /sales/payment-intents` to initiate STK Push and only settle after provider reconciliation.
 
 ## Rate limits and detailed behavior
 

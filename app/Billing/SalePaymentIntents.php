@@ -36,9 +36,6 @@ class SalePaymentIntents
             if ($shop->currency !== 'KES') {
                 throw ValidationException::withMessages(['branch_id' => 'M-Pesa checkout is available only for KES shops.']);
             }
-            if ($workspace->records('sales')->where('idempotency_key', $checkout['idempotency_key'])->exists()) {
-                abort(409, 'The checkout key is already assigned to a completed sale.');
-            }
             $query = $workspace->records('payment_intents');
             $existing = (clone $query)->where('idempotency_key', $checkout['idempotency_key'])->first();
             if ($existing !== null) {
@@ -50,6 +47,9 @@ class SalePaymentIntents
                 );
 
                 return [$existing, null];
+            }
+            if ($workspace->records('sales')->where('idempotency_key', $checkout['idempotency_key'])->exists()) {
+                abort(409, 'The checkout key is already assigned to a completed sale.');
             }
 
             if (isset($checkout['shift_id'])) {
@@ -180,7 +180,7 @@ class SalePaymentIntents
     public function reconcile(object $intent): object
     {
         if (! in_array($intent->state, ['pending', 'review'], true) || $intent->checkout_request_id === null) {
-            return $intent;
+            return $this->intent((int) $intent->id);
         }
         if (! $this->daraja->configured()) {
             abort(503, 'M-Pesa is unavailable.');
