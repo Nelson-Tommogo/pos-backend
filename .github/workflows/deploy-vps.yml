@@ -33,11 +33,11 @@ jobs:
           --health-retries 5
     env:
       APP_ENV: testing
-      APP_DEBUG: false
-      APP_KEY: base64:dGVzdGluZy1rZXktZm9yLWNpLTIwMjYtMDEyMzQ1Njc4
+      APP_DEBUG: 'false'
+      APP_KEY: 'base64:MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE='
       DB_CONNECTION: pgsql
       DB_HOST: 127.0.0.1
-      DB_PORT: 5432
+      DB_PORT: '5432'
       DB_DATABASE: pos_test_test
       DB_USERNAME: pos_test
       DB_PASSWORD: pos_test
