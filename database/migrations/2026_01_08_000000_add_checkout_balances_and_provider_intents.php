@@ -8,7 +8,7 @@ return new class extends Migration
     public function up(): void
     {
         DB::unprepared(<<<'SQL'
-ALTER TABLE customers ADD COLUMN loyalty_points bigint NOT NULL DEFAULT 0 CHECK (loyalty_points >= 0);
+ALTER TABLE customers ADD COLUMN loyalty_points bigint NOT NULL DEFAULT 0;
 ALTER TABLE inventory ADD COLUMN reserved_quantity integer NOT NULL DEFAULT 0
     CHECK (reserved_quantity >= 0 AND reserved_quantity <= quantity);
 ALTER TABLE sales ADD COLUMN discount_minor bigint NOT NULL DEFAULT 0 CHECK (discount_minor >= 0);
@@ -54,12 +54,15 @@ CREATE TABLE loyalty_transactions (
     shop_id bigint NOT NULL,
     customer_id bigint NOT NULL,
     sale_id bigint NOT NULL,
+    return_id bigint,
     points bigint NOT NULL CHECK (points <> 0),
     created_at timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY (shop_id, customer_id) REFERENCES customers (shop_id, id),
     FOREIGN KEY (shop_id, sale_id) REFERENCES sales (shop_id, id),
-    UNIQUE (shop_id, sale_id, customer_id, points)
+    FOREIGN KEY (shop_id, return_id) REFERENCES sale_returns (shop_id, id)
 );
+CREATE UNIQUE INDEX loyalty_sale_transaction_unique ON loyalty_transactions (shop_id, sale_id, customer_id, points) WHERE return_id IS NULL;
+CREATE UNIQUE INDEX loyalty_return_transaction_unique ON loyalty_transactions (shop_id, return_id, customer_id, points) WHERE return_id IS NOT NULL;
 
 CREATE TABLE payment_intents (
     id bigserial PRIMARY KEY,

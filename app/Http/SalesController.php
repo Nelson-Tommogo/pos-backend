@@ -174,6 +174,7 @@ class SalesController
             if ($loyaltyDiscount > $subtotal - $discount) {
                 throw ValidationException::withMessages(['loyalty_points_redeemed' => 'The redemption cannot exceed the discounted item subtotal.']);
             }
+            $this->allocateDiscount($items, $discount + $loyaltyDiscount, $subtotal);
             $taxableSubtotal = $subtotal - $discount - $loyaltyDiscount;
             $tax = intdiv($taxableSubtotal, 10000) * $shop->tax_bps
                 + intdiv(($taxableSubtotal % 10000) * $shop->tax_bps + 5000, 10000);
@@ -346,5 +347,61 @@ class SalesController
         $sale->payments = $workspace->operations('payments')->where('sale_id', $sale->id)->orderBy('id')->get();
 
         return $sale;
+    }
+
+    private function allocateDiscount(array &$items, int $discount, int $subtotal): void
+    {
+        if ($discount === 0 || $subtotal === 0) {
+            foreach ($items as &$item) {
+                $item['discounted_total_minor'] = $item['total_minor'];
+                $item['discount_minor'] = 0;
+            }
+            unset($item);
+
+            return;
+        }
+
+        $allocated = 0;
+        $remainders = [];
+        foreach ($items as $index => $item) {
+            $lineTotal = (int) $item['total_minor'];
+            $lineDiscount = $this->multiplyDivide($discount, $lineTotal, $subtotal);
+            $items[$index]['discount_minor'] = $lineDiscount;
+            $items[$index]['discounted_total_minor'] = $lineTotal - $lineDiscount;
+            $allocated += $lineDiscount;
+            $remainders[$index] = $this->multiplyRemainder($discount, $lineTotal, $subtotal);
+        }
+        $indices = array_keys($items);
+        usort($indices, fn (int $a, int $b) => $remainders[$b] <=> $remainders[$a]
+            ?: $items[$a]['product_id'] <=> $items[$b]['product_id']);
+        for ($remaining = $discount - $allocated; $remaining > 0; $remaining--) {
+            $index = $indices[($discount - $allocated - $remaining) % count($indices)];
+            $items[$index]['discount_minor']++;
+            $items[$index]['discounted_total_minor']--;
+        }
+    }
+
+    private function multiplyDivide(int $a, int $b, int $divisor): int
+    {
+        $quotient = 0;
+        $remainder = 0;
+        foreach (str_split(decbin($b)) as $bit) {
+            $current = $remainder * 2 + ($bit === '1' ? $a : 0);
+            $quotient = $quotient * 2 + intdiv($current, $divisor);
+            $remainder = $current % $divisor;
+        }
+
+        return $quotient;
+    }
+
+    private function multiplyRemainder(int $a, int $b, int $divisor): int
+    {
+        $remainder = 0;
+        foreach (str_split(decbin($b)) as $bit) {
+            $current = $remainder * 2 + ($bit === '1' ? $a : 0);
+            $remainder = $current % $divisor;
+        }
+
+        return $remainder;
     }
 }
