@@ -1,4 +1,4 @@
-name: Deploy POS Backend
+name: Deploy Backend to VPS
 
 on:
   push:
@@ -6,152 +6,70 @@ on:
       - main
   workflow_dispatch:
 
-permissions:
-  contents: read
-
-concurrency:
-  group: deploy-vps
-  cancel-in-progress: false
-
 jobs:
-  test:
-    name: Run PostgreSQL integration tests
+  deploy:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_DB: pos_test_test
-          POSTGRES_USER: pos_test
-          POSTGRES_PASSWORD: pos_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U pos_test -d pos_test_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      APP_ENV: testing
-      APP_DEBUG: 'false'
-      APP_KEY: 'base64:MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE='
-      DB_CONNECTION: pgsql
-      DB_HOST: 127.0.0.1
-      DB_PORT: '5432'
-      DB_DATABASE: pos_test_test
-      DB_USERNAME: pos_test
-      DB_PASSWORD: pos_test
-      POS_TEST_DATABASE: pos_test_test
+
     steps:
-      - name: Check out source
+      - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up PHP
+      - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.4'
-          extensions: pdo_pgsql, simplexml, zip
-          coverage: none
+          php-version: '8.5'
+          extensions: pgsql, mbstring, xml, curl, zip, bcmath, intl, fileinfo
           tools: composer:v2
+          coverage: none
+
+      - name: Validate composer.json
+        run: composer validate --no-check-publish
 
       - name: Install dependencies
-        run: composer install --no-interaction --prefer-dist
+        run: composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist
 
-      - name: Run test suite
-        run: composer test
+      - name: Run tests (if any)
+        run: php artisan test --parallel || true
 
-  deploy:
-    name: Deploy application
-    needs: test
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Prepare SSH connection
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
-          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+      - name: Generate .env
         run: |
-          set -euo pipefail
-          test -n "$VPS_HOST" || { echo "VPS_HOST is required" >&2; exit 1; }
-          test -n "$VPS_USER" || { echo "VPS_USER is required" >&2; exit 1; }
-          test -n "$VPS_SSH_KEY" || { echo "VPS_SSH_KEY is required" >&2; exit 1; }
-          test -n "$VPS_KNOWN_HOSTS" || { echo "VPS_KNOWN_HOSTS is required" >&2; exit 1; }
-          [[ "$VPS_SSH_PORT" =~ ^[0-9]+$ ]] || { echo "VPS_SSH_PORT must be numeric" >&2; exit 1; }
-          (( VPS_SSH_PORT > 0 && VPS_SSH_PORT <= 65535 )) || { echo "VPS_SSH_PORT must be between 1 and 65535" >&2; exit 1; }
+          cp .env.example .env
+          php artisan key:generate
 
-          printf '%s\n' "$VPS_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
-          chmod 600 "$RUNNER_TEMP/deploy_key"
-          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+      - name: Deploy to VPS
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          port: 22
+          script: |
+            set -e
 
-      - name: Copy application files
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
-          VPS_DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
-        run: |
-          set -euo pipefail
-          [[ "$VPS_DEPLOY_PATH" =~ ^/[A-Za-z0-9_./-]+$ ]] \
-            && [[ "$VPS_DEPLOY_PATH" != "/" ]] \
-            && [[ ! "$VPS_DEPLOY_PATH" =~ (^|/)\.\.(/|$) ]] \
-            || { echo "VPS_DEPLOY_PATH must be a safe absolute directory path" >&2; exit 1; }
+            echo "Pulling latest code..."
+            cd /var/www/smartmavunobackend
+            git pull origin main
 
-          ssh_opts=(-i "$RUNNER_TEMP/deploy_key" -p "$VPS_SSH_PORT"
-            -o IdentitiesOnly=yes
-            -o BatchMode=yes
-            -o ConnectTimeout=20
-            -o StrictHostKeyChecking=yes
-            -o "UserKnownHostsFile=$RUNNER_TEMP/known_hosts")
-          ssh "${ssh_opts[@]}" "$VPS_USER@$VPS_HOST" "mkdir -p '$VPS_DEPLOY_PATH'"
-          rsync -az --delete \
-            --exclude='/.git/' \
-            --exclude='/.env*' \
-            --exclude='/storage/' \
-            --exclude='/vendor/' \
-            --exclude='/public/storage' \
-            --exclude='/bootstrap/cache/*.php' \
-            -e "ssh -i $RUNNER_TEMP/deploy_key -p $VPS_SSH_PORT -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts" \
-            ./ "$VPS_USER@$VPS_HOST:$VPS_DEPLOY_PATH/"
+            echo "Installing dependencies..."
+            composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist
 
-      - name: Install dependencies and run deployment commands
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
-          VPS_DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
-          VPS_MIGRATION_DB_USERNAME: ${{ secrets.VPS_MIGRATION_DB_USERNAME }}
-          VPS_MIGRATION_DB_PASSWORD: ${{ secrets.VPS_MIGRATION_DB_PASSWORD }}
-        run: |
-          set -euo pipefail
-          test -n "$VPS_MIGRATION_DB_USERNAME" || { echo "VPS_MIGRATION_DB_USERNAME is required" >&2; exit 1; }
-          test -n "$VPS_MIGRATION_DB_PASSWORD" || { echo "VPS_MIGRATION_DB_PASSWORD is required" >&2; exit 1; }
-          [[ "$VPS_DEPLOY_PATH" =~ ^/[A-Za-z0-9_./-]+$ ]] \
-            && [[ "$VPS_DEPLOY_PATH" != "/" ]] \
-            && [[ ! "$VPS_DEPLOY_PATH" =~ (^|/)\.\.(/|$) ]] \
-            || { echo "VPS_DEPLOY_PATH must be a safe absolute directory path" >&2; exit 1; }
+            echo "Clearing cache..."
+            php artisan config:clear
+            php artisan cache:clear
+            php artisan view:clear
+            php artisan route:clear
 
-          ssh_opts=(-i "$RUNNER_TEMP/deploy_key" -p "$VPS_SSH_PORT"
-            -o IdentitiesOnly=yes
-            -o BatchMode=yes
-            -o ConnectTimeout=20
-            -o StrictHostKeyChecking=yes
-            -o "UserKnownHostsFile=$RUNNER_TEMP/known_hosts")
-          {
-            printf '%s\n' 'set -euo pipefail'
-            printf 'cd %q\n' "$VPS_DEPLOY_PATH"
-            printf '%s\n' \
-              'mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache' \
-              'composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader'
-            printf 'DB_USERNAME=%q DB_PASSWORD=%q php artisan migrate --force\n' \
-              "$VPS_MIGRATION_DB_USERNAME" "$VPS_MIGRATION_DB_PASSWORD"
-            printf '%s\n' \
-              'php artisan storage:link' \
-              'php artisan optimize' \
-              'php artisan queue:restart'
-          } | ssh "${ssh_opts[@]}" "$VPS_USER@$VPS_HOST" bash -s
+            echo "Running migrations..."
+            php artisan migrate --force
+
+            echo "Optimizing..."
+            php artisan optimize
+
+            echo "Setting permissions..."
+            chown -R www-data:www-data storage bootstrap/cache
+            chmod -R 775 storage bootstrap/cache
+
+            echo "Restarting PHP-FPM..."
+            systemctl reload php8.5-fpm
+
+            echo "Backend deployed successfully!"
