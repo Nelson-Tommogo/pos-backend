@@ -178,7 +178,7 @@ class DirectoryController
             $query->where('id', $workspace->user->branch_id);
         }
         if ($resource === 'customers' && ! in_array($workspace->user->role, Workspace::FINANCE, true)) {
-            $query->select('id', 'shop_id', 'name', 'email', 'phone', 'address');
+            $query->select('id', 'shop_id', 'name', 'email', 'phone', 'address', 'loyalty_points');
         }
         if ($resource === 'products' && in_array($workspace->user->role, ['cashier', 'teller'], true)) {
             $query->select('id', 'shop_id', 'name', 'sku', 'barcode', 'category', 'variant', 'price_minor', 'image_path');

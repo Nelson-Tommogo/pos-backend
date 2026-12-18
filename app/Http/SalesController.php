@@ -11,6 +11,8 @@ use Illuminate\Validation\ValidationException;
 
 class SalesController
 {
+    private const TENDER_METHODS = [...Workspace::METHODS, 'gift_card'];
+
     public function index(Request $request, Workspace $workspace, ?int $id = null)
     {
         $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
@@ -70,19 +72,26 @@ class SalesController
             'customer.phone' => 'nullable|string|max:60',
             'customer.email' => 'nullable|email|max:255',
             'email_receipt' => 'sometimes|boolean',
+            'discount_minor' => 'sometimes|integer|between:0,100000000000',
+            'loyalty_points_redeemed' => 'sometimes|integer|between:0,100000000000',
             'items' => 'required|array|list|min:1|max:100',
             'items.*' => 'required|array:product_id,quantity',
             'items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
             'items.*.quantity' => 'required|integer|between:1,10000',
-            'method' => ['required_without:tenders', 'prohibited_with:tenders', Rule::in([...Workspace::METHODS, 'credit'])],
+            'method' => ['required_without:tenders', 'prohibited_with:tenders', Rule::in([...self::TENDER_METHODS, 'credit'])],
             'reference' => 'nullable|string|max:160',
+            'gift_card_code' => 'required_if:method,gift_card|prohibited_unless:method,gift_card|string|max:64',
             'tenders' => 'required_without:method|prohibited_with:method|array|list|min:1|max:5',
-            'tenders.*' => 'required|array:method,amount_minor,reference',
-            'tenders.*.method' => ['required', Rule::in([...Workspace::METHODS, 'credit'])],
+            'tenders.*' => 'required|array:method,amount_minor,reference,gift_card_code',
+            'tenders.*.method' => ['required', Rule::in([...self::TENDER_METHODS, 'credit'])],
             'tenders.*.amount_minor' => 'required|integer|between:1,2000000000000000',
             'tenders.*.reference' => 'nullable|string|max:160',
+            'tenders.*.gift_card_code' => 'nullable|string|max:64',
         ]);
         $branch = $workspace->branch($data['branch_id']);
+        if (($data['discount_minor'] ?? 0) > 0) {
+            $workspace->authorize(Workspace::MANAGERS);
+        }
         usort($data['items'], fn ($a, $b) => $a['product_id'] <=> $b['product_id']);
         $data['items'] = array_map(fn ($item) => [
             'product_id' => (int) $item['product_id'],
@@ -97,6 +106,8 @@ class SalesController
         if (isset($data['tenders'])) {
             $hashData[] = $data['tenders'];
         }
+        $hashData[] = (int) ($data['discount_minor'] ?? 0);
+        $hashData[] = (int) ($data['loyalty_points_redeemed'] ?? 0);
         if (isset($data['shift_id'])) {
             $hashData[] = (int) $data['shift_id'];
         }
@@ -143,13 +154,24 @@ class SalesController
                     'total_minor' => $lineTotal,
                 ];
             }
-            $tax = intdiv($subtotal, 10000) * $shop->tax_bps
-                + intdiv(($subtotal % 10000) * $shop->tax_bps + 5000, 10000);
-            $total = $subtotal + $tax;
+            $discount = (int) ($data['discount_minor'] ?? 0);
+            if ($discount > $subtotal) {
+                throw ValidationException::withMessages(['discount_minor' => 'The discount cannot exceed the item subtotal.']);
+            }
+            $pointsRedeemed = (int) ($data['loyalty_points_redeemed'] ?? 0);
+            $loyaltyDiscount = $pointsRedeemed;
+            if ($loyaltyDiscount > $subtotal - $discount) {
+                throw ValidationException::withMessages(['loyalty_points_redeemed' => 'The redemption cannot exceed the discounted item subtotal.']);
+            }
+            $taxableSubtotal = $subtotal - $discount - $loyaltyDiscount;
+            $tax = intdiv($taxableSubtotal, 10000) * $shop->tax_bps
+                + intdiv(($taxableSubtotal % 10000) * $shop->tax_bps + 5000, 10000);
+            $total = $taxableSubtotal + $tax;
             $tenders = $data['tenders'] ?? [[
                 'method' => $data['method'],
                 'amount_minor' => $total,
                 'reference' => $data['reference'] ?? null,
+                'gift_card_code' => $data['gift_card_code'] ?? null,
             ]];
             if (array_sum(array_column($tenders, 'amount_minor')) !== $total) {
                 throw ValidationException::withMessages(['tenders' => 'Tender amounts must equal the sale total.']);
@@ -165,11 +187,27 @@ class SalesController
             if (isset($data['customer_id'])) {
                 $query = $workspace->records('customers')->where('id', $data['customer_id']);
                 $customer = (clone $query)->lockForUpdate()->firstOrFail();
+                if ($pointsRedeemed > (int) $customer->loyalty_points) {
+                    throw ValidationException::withMessages(['loyalty_points_redeemed' => 'The customer does not have enough loyalty points.']);
+                }
                 if ($creditAmount > 0) {
                     if ($customer->credit_limit_minor === 0 || $customer->balance_minor + $creditAmount > $customer->credit_limit_minor) {
                         throw ValidationException::withMessages(['customer_id' => 'The sale exceeds the available credit.']);
                     }
                     $query->increment('balance_minor', $creditAmount);
+                }
+            } elseif ($pointsRedeemed > 0) {
+                throw ValidationException::withMessages(['customer_id' => 'A customer is required to redeem loyalty points.']);
+            }
+            if ($pointsRedeemed > 0) {
+                $workspace->records('customers')->where('id', $customer->id)->decrement('loyalty_points', $pointsRedeemed);
+            }
+            foreach ($tenders as $tender) {
+                if ($tender['method'] === 'gift_card' && empty($tender['gift_card_code'])) {
+                    throw ValidationException::withMessages(['tenders' => 'A gift-card code is required for every gift-card tender.']);
+                }
+                if ($tender['method'] !== 'gift_card' && ! empty($tender['gift_card_code'])) {
+                    throw ValidationException::withMessages(['tenders' => 'Gift-card codes can only be used with gift-card tenders.']);
                 }
             }
             $details = array_replace(
@@ -194,6 +232,10 @@ class SalesController
                 'tax_bps' => $shop->tax_bps,
                 'branding' => json_encode((array) json_decode($shop->receipt) + ['name' => $shop->name], JSON_THROW_ON_ERROR),
                 'subtotal_minor' => $subtotal,
+                'discount_minor' => $discount,
+                'loyalty_discount_minor' => $loyaltyDiscount,
+                'loyalty_points_redeemed' => $pointsRedeemed,
+                'loyalty_points_earned' => intdiv($taxableSubtotal, 100),
                 'tax_minor' => $tax,
                 'total_minor' => $total,
                 'items' => json_encode($items, JSON_THROW_ON_ERROR),
@@ -202,13 +244,56 @@ class SalesController
                 $inventory->move($workspace, $branch, $item['product_id'], -$item['quantity'], 'sale', $sale);
             }
             foreach ($tenders as $tender) {
+                if ($tender['method'] !== 'gift_card') {
+                    continue;
+                }
+                $code = strtoupper($tender['gift_card_code']);
+                $card = $workspace->records('gift_cards')
+                    ->where('code_hash', hash('sha256', $code))
+                    ->lockForUpdate()
+                    ->first();
+                if ($card === null || (int) $card->balance_minor < (int) $tender['amount_minor']) {
+                    throw ValidationException::withMessages(['tenders' => 'The gift card is invalid or has insufficient balance.']);
+                }
+                $workspace->records('gift_cards')->where('id', $card->id)->decrement('balance_minor', $tender['amount_minor']);
+                DB::table('gift_card_transactions')->insert([
+                    'shop_id' => $workspace->shop,
+                    'gift_card_id' => $card->id,
+                    'sale_id' => $sale,
+                    'user_id' => $workspace->user->id,
+                    'kind' => 'redeem',
+                    'amount_minor' => $tender['amount_minor'],
+                ]);
+                $tender['reference'] = 'gift-card-'.$card->last_four;
+            }
+            $pointsEarned = intdiv($taxableSubtotal, 100);
+            if ($customer !== null && ($pointsRedeemed > 0 || $pointsEarned > 0)) {
+                $workspace->records('customers')->where('id', $customer->id)->increment('loyalty_points', $pointsEarned);
+                if ($pointsRedeemed > 0) {
+                    DB::table('loyalty_transactions')->insert([
+                        'shop_id' => $workspace->shop,
+                        'customer_id' => $customer->id,
+                        'sale_id' => $sale,
+                        'points' => -$pointsRedeemed,
+                    ]);
+                }
+                if ($pointsEarned > 0) {
+                    DB::table('loyalty_transactions')->insert([
+                        'shop_id' => $workspace->shop,
+                        'customer_id' => $customer->id,
+                        'sale_id' => $sale,
+                        'points' => $pointsEarned,
+                    ]);
+                }
+            }
+            foreach ($tenders as $tender) {
                 $payments->record(
                     $workspace,
                     $branch,
                     'sale',
                     $tender['method'],
                     (int) $tender['amount_minor'],
-                    $tender['reference'] ?? null,
+                    $tender['reference'] ?? (isset($tender['gift_card_code']) ? 'gift-card-'.substr(strtoupper($tender['gift_card_code']), -4) : null),
                     $customer?->id,
                     $sale,
                     shift: $shift?->id,
