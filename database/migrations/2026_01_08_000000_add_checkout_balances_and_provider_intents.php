@@ -92,7 +92,7 @@ CREATE TABLE payment_intents (
     phone varchar(12) NOT NULL,
     checkout_request_id varchar(120) UNIQUE,
     merchant_request_id varchar(120),
-    provider_reference varchar(40),
+    provider_reference varchar(120),
     result_code varchar(24),
     checkout jsonb NOT NULL,
     reservation_released boolean NOT NULL DEFAULT false,
