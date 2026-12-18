@@ -218,6 +218,40 @@ Checkout body:
 
 Accepted tender methods: `cash`, `mpesa`, `card`, `bank_transfer`, `credit`. Use either a single `method` (optionally with `reference`) or `tenders` as an array of `{ "method", "amount_minor", "reference" }`; tender amounts must add up to the total calculated by the API. Credit sales also need `customer_id`. The API controls price, tax, totals, and stock deduction. If an active register exists for the branch, checkout requires that user's open `shift_id`.
 
+Managers (`administrator`, `branch_manager`, or `store_manager`) may supply an optional order-level `discount_minor`. It cannot exceed the item subtotal, is applied before tax, and is included in the idempotency hash. Cashiers cannot submit discounts. A customer returned by the customer directory includes `loyalty_points`; checkout may supply `customer_id` and `loyalty_points_redeemed`. The API earns one point per 100 minor units of item subtotal after discounts (rounded down), and redeems one point for one minor unit before tax. Redemption requires sufficient customer points and cannot exceed the remaining item subtotal. Partial/full returns proportionally restore redeemed points and reverse earned points.
+
+Managers can issue gift cards with `POST /gift-cards`:
+
+```json
+{ "idempotency_key": "47dc8275-a160-4cbe-a9ea-764d4ffa8420", "amount_minor": 5000 }
+```
+
+The response contains the randomly generated `code`, `last_four`, and initial balance. The code is only returned for the issuance request and its idempotent retry; persist it securely. Gift cards may be used in a split checkout tender:
+
+```json
+{
+  "tenders": [
+    { "method": "gift_card", "amount_minor": 5000, "gift_card_code": "..." },
+    { "method": "cash", "amount_minor": 6600 }
+  ]
+}
+```
+
+The API locks and debits each gift-card balance atomically with sale creation. `GET /gift-cards` exposes balances and last four characters only; staff cannot manually post gift-card payments or refund/reload cards through this API.
+
+M-Pesa checkout uses a provider intent instead of recording an unverified `mpesa` tender:
+
+| Method | Route | Access / purpose |
+| --- | --- | --- |
+| `POST` | `/sales/payment-intents` | Sales roles; send the checkout fields (`idempotency_key`, `branch_id`, optional `shift_id`, `customer_id`, `customer`, `discount_minor`, `email_receipt`, and `items`) plus `phone`. |
+| `GET` | `/sales/payment-intents/{attempt}` | Owner, shop administrator, or platform admin read within selected shop scope. |
+| `POST` | `/sales/payment-intents/{attempt}/reconcile` | Intent owner or shop administrator; asks Daraja for authoritative status. |
+| `POST` | `/payments/mpesa/callback` | Public Daraja callback; callback contents are not trusted as settlement evidence. |
+
+An accepted intent returns `202` with its id, `state`, amount, and expiry. It reserves the requested stock for 10 minutes. A verified successful Daraja query atomically converts the reservation into a sale and payment; provider failures release it. At expiry, the reservation is released and the intent moves to `review`; late or ambiguous confirmations remain in review and do not create a sale. Run Laravel's scheduler so `pos:reconcile-sale-payments` can reconcile pending attempts and release expired reservations. Do not retry an intent by posting the same key to `/sales/checkout`. M-Pesa intents require a KES shop and a whole-shilling total. Configure `MPESA_CALLBACK_URL` as the public HTTPS URL for `/api/v1/payments/mpesa/callback`; card processor authorization is not implemented by this M-Pesa integration.
+
+Offline mode remains limited to browser-local drafts. The backend does not accept or replay completed offline sales; clients must reconnect and submit a fresh checkout, which revalidates current stock and uses server idempotency.
+
 Returns require `idempotency_key`, the user's open `shift_id`, `refund_method`, and `items` containing original `product_id` and `quantity`. Optional fields are `reference`, `note`, and boolean `restock`. A refund does not initiate a card or mobile-money provider transaction.
 
 Manual payment or repayment body:

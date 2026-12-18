@@ -35,6 +35,9 @@ class PaymentsController
             'amount_minor' => 'required|integer|between:1,100000000000',
             'reference' => 'nullable|string|max:160',
         ]);
+        if ($data['method'] === 'mpesa') {
+            throw ValidationException::withMessages(['method' => 'Use a verified M-Pesa payment intent for provider settlement.']);
+        }
         $branch = $workspace->branch($data['branch_id']);
 
         return DB::transaction(function () use ($workspace, $customer, $branch, $data) {

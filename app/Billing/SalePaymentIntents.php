@@ -3,6 +3,7 @@
 namespace App\Billing;
 
 use App\Http\InventoryController;
+use App\Http\AuditTrail;
 use App\Http\SalesController;
 use App\Http\Workspace;
 use App\Models\User;
@@ -32,6 +33,12 @@ class SalePaymentIntents
 
         [$intent, $amount] = DB::transaction(function () use ($workspace, $checkout, $phone, $hash, $branch): array {
             $shop = DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
+            if ($shop->currency !== 'KES') {
+                throw ValidationException::withMessages(['branch_id' => 'M-Pesa checkout is available only for KES shops.']);
+            }
+            if ($workspace->records('sales')->where('idempotency_key', $checkout['idempotency_key'])->exists()) {
+                abort(409, 'The checkout key is already assigned to a completed sale.');
+            }
             $query = $workspace->records('payment_intents');
             $existing = (clone $query)->where('idempotency_key', $checkout['idempotency_key'])->first();
             if ($existing !== null) {
@@ -140,7 +147,7 @@ class SalePaymentIntents
                 (int) $intent->id,
                 $amount,
                 $phone,
-                'POS'.strtoupper(base_convert((string) $intent->id, 10, 36)),
+                'POS'.substr(str_pad(strtoupper(base_convert((string) $intent->id, 10, 36)), 9, '0', STR_PAD_LEFT), -9),
                 'POS sale',
             );
             $code = $this->code($reply['ResponseCode'] ?? null);
@@ -163,7 +170,11 @@ class SalePaymentIntents
             DB::table('payment_intents')->where('id', $intent->id)->where('state', 'starting')->update(['state' => 'review']);
         }
 
-        return [$this->intent((int) $intent->id), true];
+        $intent = $this->intent((int) $intent->id);
+        AuditTrail::record($workspace->user, 'payment_intent.create', 'payment_intent', (int) $intent->id,
+            $branch, ['amount_minor' => (int) $intent->amount_minor, 'state' => $intent->state]);
+
+        return [$intent, true];
     }
 
     public function reconcile(object $intent): object
@@ -265,6 +276,11 @@ class SalePaymentIntents
                     User::query()->findOrFail($intent->user_id),
                     $intent->checkout_request_id,
                 );
+                $actor = User::query()->findOrFail($intent->user_id);
+                AuditTrail::record($actor, 'sale.checkout', 'sale', (int) $sale['id'], (int) $intent->branch_id,
+                    ['payment_intent_id' => (int) $intent->id, 'provider' => 'mpesa']);
+                AuditTrail::record($actor, 'payment_intent.settle', 'payment_intent', (int) $intent->id,
+                    (int) $intent->branch_id, ['sale_id' => (int) $sale['id']]);
                 $query->update([
                     'state' => 'settled',
                     'sale_id' => $sale['id'],
@@ -328,6 +344,8 @@ class SalePaymentIntents
             }
             $this->release($intent);
             $query->update(['state' => 'failed', 'result_code' => $code, 'reservation_released' => true]);
+            AuditTrail::record(User::query()->findOrFail($intent->user_id), 'payment_intent.fail', 'payment_intent',
+                $id, (int) $intent->branch_id, ['result_code' => $code]);
         }, 3);
     }
 
@@ -346,6 +364,8 @@ class SalePaymentIntents
             }
             $this->release($intent);
             $query->update(['state' => 'review', 'reservation_released' => true]);
+            AuditTrail::record(User::query()->findOrFail($intent->user_id), 'payment_intent.expire', 'payment_intent',
+                $id, (int) $intent->branch_id);
         }, 3);
 
         return $this->intent($id);
@@ -374,7 +394,7 @@ class SalePaymentIntents
     private function intent(int $id): object
     {
         $intent = DB::table('payment_intents')->where('id', $id)->firstOrFail();
-        unset($intent->request_hash, $intent->phone, $intent->checkout, $intent->merchant_request_id);
+        unset($intent->request_hash, $intent->idempotency_key, $intent->phone, $intent->checkout, $intent->merchant_request_id);
 
         return $intent;
     }

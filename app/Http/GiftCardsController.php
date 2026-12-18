@@ -27,7 +27,7 @@ class GiftCardsController
             'amount_minor' => 'required|integer|between:1,100000000000',
         ]);
 
-        return DB::transaction(function () use ($workspace, $data) {
+        return DB::transaction(function () use ($request, $workspace, $data) {
             DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
             $existing = DB::table('gift_card_transactions')
                 ->where('shop_id', $workspace->shop)
@@ -42,6 +42,7 @@ class GiftCardsController
                     409,
                     'The gift-card key is already in use.',
                 );
+                $request->attributes->set('audit_replay', true);
 
                 $card = DB::table('gift_cards')->where('shop_id', $workspace->shop)->where('id', $existing->gift_card_id)->firstOrFail();
 

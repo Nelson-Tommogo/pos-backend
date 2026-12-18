@@ -89,11 +89,31 @@ class ReturnsController
                         'items' => "The return exceeds the remaining quantity for product {$item['product_id']}.",
                     ]);
                 }
-                $lineSubtotal = (int) $original['price_minor'] * $item['quantity'];
+                $netLineTotal = (int) ($original['discounted_total_minor']
+                    ?? ((int) $original['price_minor'] * (int) $original['quantity']));
+                $lineSubtotal = $this->multiplyDivide(
+                    $netLineTotal,
+                    $returnedQuantity + $item['quantity'],
+                    (int) $original['quantity'],
+                ) - $this->multiplyDivide($netLineTotal, $returnedQuantity, (int) $original['quantity']);
+                $pointsRestored = $this->proportionalReturn(
+                    (int) ($original['loyalty_points_redeemed'] ?? 0),
+                    $returnedQuantity,
+                    $item['quantity'],
+                    (int) $original['quantity'],
+                );
+                $pointsReversed = $this->proportionalReturn(
+                    (int) ($original['loyalty_points_earned'] ?? 0),
+                    $returnedQuantity,
+                    $item['quantity'],
+                    (int) $original['quantity'],
+                );
                 $requestedSubtotal += $lineSubtotal;
                 $lines[] = $item + [
                     'unit_price_minor' => (int) $original['price_minor'],
                     'subtotal_minor' => $lineSubtotal,
+                    'points_restored' => $pointsRestored,
+                    'points_reversed' => $pointsReversed,
                 ];
                 if ($item['quantity'] < $remaining) {
                     $fullyReturned = false;
@@ -155,6 +175,25 @@ class ReturnsController
                 'restocked' => $data['restock'] ?? false,
                 'note' => $data['note'] ?? null,
             ]);
+            $pointsRestored = array_sum(array_column($lines, 'points_restored'));
+            $pointsReversed = array_sum(array_column($lines, 'points_reversed'));
+            if ($saleRecord->customer_id !== null && ($pointsRestored > 0 || $pointsReversed > 0)) {
+                $customer = $workspace->records('customers')->where('id', $saleRecord->customer_id)->lockForUpdate()->firstOrFail();
+                $workspace->records('customers')->where('id', $customer->id)
+                    ->update(['loyalty_points' => (int) $customer->loyalty_points + $pointsRestored - $pointsReversed]);
+                foreach ([[$pointsRestored, 1], [$pointsReversed, -1]] as [$points, $sign]) {
+                    if ($points === 0) {
+                        continue;
+                    }
+                    DB::table('loyalty_transactions')->insert([
+                        'shop_id' => $workspace->shop,
+                        'customer_id' => $customer->id,
+                        'sale_id' => $saleRecord->id,
+                        'return_id' => $returnId,
+                        'points' => $points * $sign,
+                    ]);
+                }
+            }
             foreach ($lines as $line) {
                 DB::table('sale_return_items')->insert([
                     'shop_id' => $workspace->shop,
@@ -205,6 +244,7 @@ class ReturnsController
             $line['tax_minor'] = $base;
             $allocated += $line['tax_minor'];
         }
+
         unset($line);
         $difference = $tax - $allocated;
         $index = 0;
@@ -220,6 +260,25 @@ class ReturnsController
                 $difference++;
             }
         }
+    }
+
+    private function proportionalReturn(int $total, int $previousQuantity, int $quantity, int $saleQuantity): int
+    {
+        return $this->multiplyDivide($total, $previousQuantity + $quantity, $saleQuantity)
+            - $this->multiplyDivide($total, $previousQuantity, $saleQuantity);
+    }
+
+    private function multiplyDivide(int $a, int $b, int $divisor): int
+    {
+        $quotient = 0;
+        $remainder = 0;
+        foreach (str_split(decbin($b)) as $bit) {
+            $current = $remainder * 2 + ($bit === '1' ? $a : 0);
+            $quotient = $quotient * 2 + intdiv($current, $divisor);
+            $remainder = $current % $divisor;
+        }
+
+        return $quotient;
     }
 
     private function details(Workspace $workspace, object $return): object

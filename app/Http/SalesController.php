@@ -129,6 +129,10 @@ class SalesController
 
         return DB::transaction(function () use ($workspace, $inventory, $payments, $data, $branch, $hash) {
             $shop = DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->first();
+            if (! $providerSettlement && $workspace->records('payment_intents')
+                ->where('idempotency_key', $data['idempotency_key'])->exists()) {
+                abort(409, 'The checkout key is already assigned to a provider payment intent.');
+            }
             $existing = $workspace->records('sales')->where('idempotency_key', $data['idempotency_key'])->first();
             if ($existing !== null) {
                 abort_unless($existing->user_id === $workspace->user->id && hash_equals($existing->request_hash, $hash), 409, 'The checkout key is already in use.');
@@ -174,8 +178,11 @@ class SalesController
             if ($loyaltyDiscount > $subtotal - $discount) {
                 throw ValidationException::withMessages(['loyalty_points_redeemed' => 'The redemption cannot exceed the discounted item subtotal.']);
             }
-            $this->allocateDiscount($items, $discount + $loyaltyDiscount, $subtotal);
+            $this->allocateDiscount($items, $discount, $subtotal, 'discount_minor');
+            $this->allocateDiscount($items, $loyaltyDiscount, $subtotal - $discount, 'loyalty_discount_minor');
             $taxableSubtotal = $subtotal - $discount - $loyaltyDiscount;
+            $pointsEarned = intdiv($taxableSubtotal, 100);
+            $this->allocatePoints($items, $pointsEarned, $taxableSubtotal);
             $tax = intdiv($taxableSubtotal, 10000) * $shop->tax_bps
                 + intdiv(($taxableSubtotal % 10000) * $shop->tax_bps + 5000, 10000);
             $total = $taxableSubtotal + $tax;
@@ -199,7 +206,7 @@ class SalesController
             if (isset($data['customer_id'])) {
                 $query = $workspace->records('customers')->where('id', $data['customer_id']);
                 $customer = (clone $query)->lockForUpdate()->firstOrFail();
-                if ($pointsRedeemed > (int) $customer->loyalty_points) {
+                if ($pointsRedeemed > 0 && $pointsRedeemed > (int) $customer->loyalty_points) {
                     throw ValidationException::withMessages(['loyalty_points_redeemed' => 'The customer does not have enough loyalty points.']);
                 }
                 if ($creditAmount > 0) {
@@ -247,7 +254,7 @@ class SalesController
                 'discount_minor' => $discount,
                 'loyalty_discount_minor' => $loyaltyDiscount,
                 'loyalty_points_redeemed' => $pointsRedeemed,
-                'loyalty_points_earned' => intdiv($taxableSubtotal, 100),
+                'loyalty_points_earned' => $pointsEarned,
                 'tax_minor' => $tax,
                 'total_minor' => $total,
                 'items' => json_encode($items, JSON_THROW_ON_ERROR),
@@ -278,7 +285,6 @@ class SalesController
                 ]);
                 $tender['reference'] = 'gift-card-'.$card->last_four;
             }
-            $pointsEarned = intdiv($taxableSubtotal, 100);
             if ($customer !== null && ($pointsRedeemed > 0 || $pointsEarned > 0)) {
                 $workspace->records('customers')->where('id', $customer->id)->increment('loyalty_points', $pointsEarned);
                 if ($pointsRedeemed > 0) {
@@ -349,12 +355,12 @@ class SalesController
         return $sale;
     }
 
-    private function allocateDiscount(array &$items, int $discount, int $subtotal): void
+    private function allocateDiscount(array &$items, int $discount, int $subtotal, string $field): void
     {
         if ($discount === 0 || $subtotal === 0) {
             foreach ($items as &$item) {
-                $item['discounted_total_minor'] = $item['total_minor'];
-                $item['discount_minor'] = 0;
+                $item[$field] = 0;
+                $item['discounted_total_minor'] ??= $item['total_minor'];
             }
             unset($item);
 
@@ -364,9 +370,9 @@ class SalesController
         $allocated = 0;
         $remainders = [];
         foreach ($items as $index => $item) {
-            $lineTotal = (int) $item['total_minor'];
+            $lineTotal = (int) ($item['discounted_total_minor'] ?? $item['total_minor']);
             $lineDiscount = $this->multiplyDivide($discount, $lineTotal, $subtotal);
-            $items[$index]['discount_minor'] = $lineDiscount;
+            $items[$index][$field] = $lineDiscount;
             $items[$index]['discounted_total_minor'] = $lineTotal - $lineDiscount;
             $allocated += $lineDiscount;
             $remainders[$index] = $this->multiplyRemainder($discount, $lineTotal, $subtotal);
@@ -376,8 +382,36 @@ class SalesController
             ?: $items[$a]['product_id'] <=> $items[$b]['product_id']);
         for ($remaining = $discount - $allocated; $remaining > 0; $remaining--) {
             $index = $indices[($discount - $allocated - $remaining) % count($indices)];
-            $items[$index]['discount_minor']++;
+            $items[$index][$field]++;
             $items[$index]['discounted_total_minor']--;
+        }
+    }
+
+    private function allocatePoints(array &$items, int $points, int $taxableSubtotal): void
+    {
+        $allocated = 0;
+        $remainders = [];
+        foreach ($items as $index => $item) {
+            $lineTotal = (int) $item['discounted_total_minor'];
+            $itemPoints = $points === 0 || $taxableSubtotal === 0
+                ? 0
+                : $this->multiplyDivide($points, $lineTotal, $taxableSubtotal);
+            $items[$index]['loyalty_points_earned'] = $itemPoints;
+            $items[$index]['loyalty_points_redeemed'] = (int) $item['loyalty_discount_minor'];
+            $allocated += $itemPoints;
+            $remainders[$index] = $points === 0 || $taxableSubtotal === 0
+                ? 0
+                : $this->multiplyRemainder($points, $lineTotal, $taxableSubtotal);
+        }
+        if ($points === 0) {
+            return;
+        }
+        $indices = array_keys($items);
+        usort($indices, fn (int $a, int $b) => $remainders[$b] <=> $remainders[$a]
+            ?: $items[$a]['product_id'] <=> $items[$b]['product_id']);
+        for ($remaining = $points - $allocated; $remaining > 0; $remaining--) {
+            $index = $indices[($points - $allocated - $remaining) % count($indices)];
+            $items[$index]['loyalty_points_earned']++;
         }
     }
 

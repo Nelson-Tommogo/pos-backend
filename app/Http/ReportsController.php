@@ -140,7 +140,9 @@ class ReportsController
             $cost = (clone $lines)
                 ->selectRaw("coalesce(sum((line->>'cost_minor')::bigint * (line->>'quantity')::bigint), 0)::bigint AS cost_minor")
                 ->value('cost_minor');
-            $subtotal = (int) (clone $sales)->sum('subtotal_minor');
+            $subtotal = (int) (clone $sales)->selectRaw(
+                'coalesce(sum(subtotal_minor - discount_minor - loyalty_discount_minor), 0)::bigint AS amount',
+            )->value('amount');
             $tax = (int) (clone $sales)->sum('tax_minor');
             $returnSummary = (clone $returns)->selectRaw(
                 'count(*)::integer AS return_count, coalesce(sum(subtotal_minor), 0)::bigint AS subtotal_minor, coalesce(sum(tax_minor), 0)::bigint AS tax_minor, coalesce(sum(total_minor), 0)::bigint AS total_minor',
@@ -195,7 +197,7 @@ class ReportsController
                     'credit_repayments_minor' => (int) $repayments->sum('amount_minor'),
                 ],
                 'top_products' => $lines
-                    ->selectRaw("(line->>'product_id')::bigint AS product_id, sum((line->>'quantity')::bigint)::bigint AS quantity, sum((line->>'total_minor')::bigint)::bigint AS sales_excluding_tax_minor")
+                    ->selectRaw("(line->>'product_id')::bigint AS product_id, sum((line->>'quantity')::bigint)::bigint AS quantity, sum(coalesce((line->>'discounted_total_minor')::bigint, (line->>'total_minor')::bigint))::bigint AS sales_excluding_tax_minor")
                     ->groupByRaw('1')->orderByDesc('sales_excluding_tax_minor')->orderBy('product_id')->limit(20)->get(),
                 'daily_sales' => (clone $sales)->selectRaw('(created_at AT TIME ZONE ?)::date AS day, branch_id, sum(total_minor)::bigint AS total_minor', [$zone])
                     ->groupByRaw('1, branch_id')->orderBy('day')->orderBy('branch_id')->get(),
