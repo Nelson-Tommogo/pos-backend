@@ -5,6 +5,7 @@ use App\Http\AuthController;
 use App\Http\AuditController;
 use App\Http\AuditMutation;
 use App\Http\DirectoryController;
+use App\Http\GiftCardsController;
 use App\Http\ImportController;
 use App\Http\InventoryController;
 use App\Http\PaymentsController;
@@ -17,7 +18,7 @@ use App\Http\SubscriptionController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-foreach (['id', 'shop', 'customer', 'invoice', 'attempt', 'branch', 'product', 'register', 'sale', 'shift'] as $parameter) {
+foreach (['id', 'shop', 'customer', 'invoice', 'attempt', 'branch', 'product', 'register', 'sale', 'shift', 'gift_card'] as $parameter) {
     Route::pattern($parameter, '[0-9]{1,18}');
 }
 
@@ -89,6 +90,8 @@ Route::prefix('v1')->group(function (): void {
         Route::get('receipts/{id?}', [SalesController::class, 'index']);
         Route::get('payments/{id?}', [PaymentsController::class, 'index']);
         Route::post('payments', [PaymentsController::class, 'save'])->middleware(AuditMutation::class.':payment.create,payment');
+        Route::get('gift-cards', [GiftCardsController::class, 'index']);
+        Route::post('gift-cards', [GiftCardsController::class, 'create'])->middleware(AuditMutation::class.':gift_card.issue,gift_card');
         Route::get('credit-customers', [PaymentsController::class, 'creditCustomers']);
         Route::post('credit-customers/{customer}/repayments', [PaymentsController::class, 'save'])->middleware(AuditMutation::class.':credit.repay,payment');
         Route::middleware('throttle:30,1,analytics:')->group(function (): void {
