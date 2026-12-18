@@ -2,7 +2,6 @@
 
 namespace App\Billing;
 
-use App\Http\InventoryController;
 use App\Http\AuditTrail;
 use App\Http\SalesController;
 use App\Http\Workspace;
@@ -353,7 +352,7 @@ class SalePaymentIntents
     {
         $snapshot = DB::table('payment_intents')->where('id', $id)->firstOrFail();
         if (now()->lessThan($snapshot->expires_at) || $snapshot->reservation_released) {
-            return $snapshot;
+            return $this->intent($id);
         }
         DB::transaction(function () use ($id, $snapshot): void {
             DB::table('shops')->where('id', $snapshot->shop_id)->lockForUpdate()->firstOrFail();
