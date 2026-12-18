@@ -170,8 +170,8 @@ Typical fields:
 
 | Method | Route | Access / request |
 | --- | --- | --- |
-| `GET` | `/inventory` | Read balances; filters: `branch_id`, `product_id`, `low_stock=1`. |
-| `GET` | `/inventory/{branch}/{product}` | Read one branch/product balance. |
+| `GET` | `/inventory` | Read balances including `available_quantity` (`quantity - reserved_quantity`); filters: `branch_id`, `product_id`, `low_stock=1` (based on available stock). |
+| `GET` | `/inventory/{branch}/{product}` | Read one branch/product balance and available quantity. |
 | `PUT` | `/inventory/{branch}/{product}` | Stock roles; `{ "reorder_level": 5 }`. |
 | `GET` | `/inventory/movements` | Stock roles; paginated movement history. |
 | `POST` | `/inventory/adjustments` | Stock roles; `{ "branch_id": 1, "product_id": 1, "delta": 10, "note": "Opening count" }`. |
@@ -267,6 +267,7 @@ Manual payment or repayment body:
 ```
 
 Repayment is posted to `/credit-customers/{customer}/repayments`; the amount cannot exceed the current balance.
+Manual M-Pesa payment/repayment records are rejected; provider settlement must come from a verified payment intent.
 
 ## Reports, audit, and subscriptions
 

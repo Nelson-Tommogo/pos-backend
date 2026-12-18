@@ -24,10 +24,12 @@ class InventoryController
             }
         }
         if ($data['low_stock'] ?? false) {
-            $query->whereColumn('quantity', '<=', 'reorder_level');
+            $query->whereRaw('(quantity - reserved_quantity) <= reorder_level');
         }
 
-        return $query->orderBy('branch_id')->orderBy('product_id')->paginate(50);
+        return $query->select('inventory.*')
+            ->selectRaw('(quantity - reserved_quantity) AS available_quantity')
+            ->orderBy('branch_id')->orderBy('product_id')->paginate(50);
     }
 
     public function configure(Request $request, Workspace $workspace, int $branch, int $product)
@@ -54,7 +56,11 @@ class InventoryController
         $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::STOCK]));
         $workspace->branch($branch);
 
-        return response()->json(DB::table('inventory')->where($this->key($workspace, $branch, $product))->firstOrFail());
+        $inventory = DB::table('inventory')->where($this->key($workspace, $branch, $product))
+            ->select('inventory.*')->selectRaw('(quantity - reserved_quantity) AS available_quantity')
+            ->firstOrFail();
+
+        return response()->json($inventory);
     }
 
     public function movements(Workspace $workspace)
@@ -124,7 +130,10 @@ class InventoryController
         $query = DB::table('inventory')->where($key);
         $inventory = (clone $query)->lockForUpdate()->first();
         $quantity = $inventory->quantity + $delta;
-        if ($quantity < $inventory->reserved_quantity || $quantity > 2147483647) {
+        if ($delta < 0 && -$delta > $inventory->quantity - $inventory->reserved_quantity) {
+            throw ValidationException::withMessages(['quantity' => "Insufficient available stock for product $product."]);
+        }
+        if ($quantity < 0 || $quantity > 2147483647) {
             throw ValidationException::withMessages(['quantity' => "Stock for product $product would be outside the supported range."]);
         }
         $query->update(['quantity' => $quantity]);

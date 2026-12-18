@@ -171,7 +171,8 @@ class ReportsController
                     $query->where(fn ($query) => $query->where('created_at', '>=', $start)->where('created_at', '<', $end))
                         ->orWhere(fn ($query) => $query->where('received_at', '>=', $start)->where('received_at', '<', $end));
                 })->first();
-            $low = (clone $inventory)->whereColumn('quantity', '<=', 'reorder_level');
+            $low = (clone $inventory)->whereRaw('(quantity - reserved_quantity) <= reorder_level')
+                ->select('inventory.*')->selectRaw('(quantity - reserved_quantity) AS available_quantity');
 
             return [
                 'from' => $from,

@@ -15,6 +15,10 @@ ALTER TABLE sales ADD COLUMN discount_minor bigint NOT NULL DEFAULT 0 CHECK (dis
 ALTER TABLE sales ADD COLUMN loyalty_discount_minor bigint NOT NULL DEFAULT 0 CHECK (loyalty_discount_minor >= 0);
 ALTER TABLE sales ADD COLUMN loyalty_points_earned bigint NOT NULL DEFAULT 0 CHECK (loyalty_points_earned >= 0);
 ALTER TABLE sales ADD COLUMN loyalty_points_redeemed bigint NOT NULL DEFAULT 0 CHECK (loyalty_points_redeemed >= 0);
+ALTER TABLE sales ADD CONSTRAINT sales_discounts_within_subtotal_check
+    CHECK (discount_minor + loyalty_discount_minor <= subtotal_minor);
+ALTER TABLE sales ADD CONSTRAINT sales_total_after_discounts_check
+    CHECK (total_minor = subtotal_minor - discount_minor - loyalty_discount_minor + tax_minor);
 
 ALTER TABLE payments DROP CONSTRAINT payments_method_check;
 ALTER TABLE payments ADD CONSTRAINT payments_method_check
@@ -125,6 +129,7 @@ ALTER TABLE sale_returns ADD CONSTRAINT sale_returns_refund_method_check
 ALTER TABLE payments DROP CONSTRAINT payments_method_check;
 ALTER TABLE payments ADD CONSTRAINT payments_method_check
     CHECK (method IN ('cash','mpesa','card','bank_transfer','credit'));
+ALTER TABLE sales DROP CONSTRAINT sales_discounts_within_subtotal_check, DROP CONSTRAINT sales_total_after_discounts_check;
 ALTER TABLE sales DROP COLUMN loyalty_points_redeemed, DROP COLUMN loyalty_points_earned,
     DROP COLUMN loyalty_discount_minor, DROP COLUMN discount_minor;
 ALTER TABLE inventory DROP COLUMN reserved_quantity;

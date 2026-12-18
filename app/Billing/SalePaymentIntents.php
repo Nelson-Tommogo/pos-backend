@@ -17,7 +17,6 @@ class SalePaymentIntents
 
     public function start(Workspace $workspace, array $checkout, string $phone): array
     {
-        abort_unless($this->daraja->configured(), 503, 'M-Pesa is unavailable.');
         $this->expireStale();
         $branch = $workspace->branch((int) $checkout['branch_id']);
         $checkout['branch_id'] = $branch;
@@ -51,6 +50,7 @@ class SalePaymentIntents
             if ($workspace->records('sales')->where('idempotency_key', $checkout['idempotency_key'])->exists()) {
                 abort(409, 'The checkout key is already assigned to a completed sale.');
             }
+            abort_unless($this->daraja->configured(), 503, 'M-Pesa is unavailable.');
 
             if (isset($checkout['shift_id'])) {
                 $shift = $workspace->operations('register_shifts')->where('id', $checkout['shift_id'])->lockForUpdate()->firstOrFail();
