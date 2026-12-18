@@ -85,7 +85,19 @@ class PaymentsController
         }, 3);
     }
 
-    public function record(Workspace $workspace, int $branch, string $kind, string $method, int $amount, ?string $reference, ?int $customer = null, ?int $sale = null, ?string $key = null, ?int $shift = null): int
+    public function record(
+        Workspace $workspace,
+        int $branch,
+        string $kind,
+        string $method,
+        int $amount,
+        ?string $reference,
+        ?int $customer = null,
+        ?int $sale = null,
+        ?string $key = null,
+        ?int $shift = null,
+        ?int $giftCard = null,
+    ): int
     {
         return DB::table('payments')->insertGetId([
             'shop_id' => $workspace->shop,
@@ -93,6 +105,7 @@ class PaymentsController
             'user_id' => $workspace->user->id,
             'sale_id' => $sale,
             'shift_id' => $shift,
+            'gift_card_id' => $giftCard,
             'idempotency_key' => $key,
             'customer_id' => $customer,
             'kind' => $kind,

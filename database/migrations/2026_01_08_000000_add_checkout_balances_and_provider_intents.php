@@ -33,21 +33,37 @@ CREATE TABLE gift_cards (
     UNIQUE (shop_id, code_hash),
     FOREIGN KEY (shop_id, created_by) REFERENCES users (shop_id, id)
 );
+ALTER TABLE payments ADD COLUMN gift_card_id bigint;
+ALTER TABLE payments ADD CONSTRAINT payments_gift_card_fk
+    FOREIGN KEY (shop_id, gift_card_id) REFERENCES gift_cards (shop_id, id);
+ALTER TABLE payments ADD CONSTRAINT payments_gift_card_required_check
+    CHECK ((method = 'gift_card') = (gift_card_id IS NOT NULL));
+ALTER TABLE sale_returns ADD COLUMN gift_card_id bigint;
+ALTER TABLE sale_returns ADD CONSTRAINT sale_returns_gift_card_fk
+    FOREIGN KEY (shop_id, gift_card_id) REFERENCES gift_cards (shop_id, id);
+ALTER TABLE sale_returns ADD CONSTRAINT sale_returns_gift_card_required_check
+    CHECK ((refund_method = 'gift_card') = (gift_card_id IS NOT NULL));
+ALTER TABLE sale_returns DROP CONSTRAINT sale_returns_refund_method_check;
+ALTER TABLE sale_returns ADD CONSTRAINT sale_returns_refund_method_check
+    CHECK (refund_method IN ('cash','mpesa','card','bank_transfer','credit','gift_card'));
 CREATE TABLE gift_card_transactions (
     id bigserial PRIMARY KEY,
     shop_id bigint NOT NULL,
     gift_card_id bigint NOT NULL,
     sale_id bigint,
+    return_id bigint,
     user_id bigint NOT NULL,
-    kind varchar(12) NOT NULL CHECK (kind IN ('issue','redeem')),
+    kind varchar(12) NOT NULL CHECK (kind IN ('issue','redeem','return')),
     amount_minor bigint NOT NULL CHECK (amount_minor > 0),
     idempotency_key uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY (shop_id, gift_card_id) REFERENCES gift_cards (shop_id, id),
     FOREIGN KEY (shop_id, sale_id) REFERENCES sales (shop_id, id),
+    FOREIGN KEY (shop_id, return_id) REFERENCES sale_returns (shop_id, id),
     FOREIGN KEY (shop_id, user_id) REFERENCES users (shop_id, id),
     UNIQUE (shop_id, idempotency_key),
-    CHECK ((kind = 'issue') = (sale_id IS NULL))
+    CHECK ((kind = 'issue') = (sale_id IS NULL)),
+    CHECK ((kind = 'return') = (return_id IS NOT NULL))
 );
 CREATE TABLE loyalty_transactions (
     id bigserial PRIMARY KEY,
@@ -99,7 +115,13 @@ SQL);
     public function down(): void
     {
         DB::unprepared(<<<'SQL'
-DROP TABLE payment_intents, loyalty_transactions, gift_card_transactions, gift_cards;
+DROP TABLE payment_intents, loyalty_transactions, gift_card_transactions;
+ALTER TABLE sale_returns DROP CONSTRAINT sale_returns_refund_method_check, DROP CONSTRAINT sale_returns_gift_card_fk,
+    DROP CONSTRAINT sale_returns_gift_card_required_check, DROP COLUMN gift_card_id;
+ALTER TABLE payments DROP CONSTRAINT payments_gift_card_fk, DROP CONSTRAINT payments_gift_card_required_check, DROP COLUMN gift_card_id;
+DROP TABLE gift_cards;
+ALTER TABLE sale_returns ADD CONSTRAINT sale_returns_refund_method_check
+    CHECK (refund_method IN ('cash','mpesa','card','bank_transfer','credit'));
 ALTER TABLE payments DROP CONSTRAINT payments_method_check;
 ALTER TABLE payments ADD CONSTRAINT payments_method_check
     CHECK (method IN ('cash','mpesa','card','bank_transfer','credit'));

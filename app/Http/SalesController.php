@@ -262,7 +262,8 @@ class SalesController
             foreach ($items as $item) {
                 $inventory->move($workspace, $branch, $item['product_id'], -$item['quantity'], 'sale', $sale);
             }
-            foreach ($tenders as $tender) {
+            $giftCardsByTender = [];
+            foreach ($tenders as $tenderIndex => $tender) {
                 if ($tender['method'] !== 'gift_card') {
                     continue;
                 }
@@ -275,6 +276,7 @@ class SalesController
                     throw ValidationException::withMessages(['tenders' => 'The gift card is invalid or has insufficient balance.']);
                 }
                 $workspace->records('gift_cards')->where('id', $card->id)->decrement('balance_minor', $tender['amount_minor']);
+                $giftCardsByTender[$tenderIndex] = (int) $card->id;
                 DB::table('gift_card_transactions')->insert([
                     'shop_id' => $workspace->shop,
                     'gift_card_id' => $card->id,
@@ -304,7 +306,7 @@ class SalesController
                     ]);
                 }
             }
-            foreach ($tenders as $tender) {
+            foreach ($tenders as $tenderIndex => $tender) {
                 $payments->record(
                     $workspace,
                     $branch,
@@ -315,6 +317,7 @@ class SalesController
                     $customer?->id,
                     $sale,
                     shift: $shift?->id,
+                    giftCard: $giftCardsByTender[$tenderIndex] ?? null,
                 );
             }
 
