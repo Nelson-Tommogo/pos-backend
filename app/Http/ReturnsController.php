@@ -23,7 +23,7 @@ class ReturnsController
         $data = $request->validate([
             'idempotency_key' => 'required|uuid',
             'shift_id' => ['required', 'integer', $workspace->exists('register_shifts')],
-            'refund_method' => 'required|in:cash,mpesa,card,bank_transfer,credit',
+            'refund_method' => 'required|in:cash,mpesa,card,bank_transfer,credit,gift_card',
             'reference' => 'nullable|string|max:160',
             'restock' => 'sometimes|boolean',
             'note' => 'nullable|string|max:255',
@@ -138,6 +138,29 @@ class ReturnsController
                 );
             $this->allocateTax($lines, $tax, $saleRecord->tax_bps);
             $total = $requestedSubtotal + $tax;
+            $giftCardId = null;
+            $giftCardPayments = $workspace->operations('payments')->where('sale_id', $saleRecord->id)
+                ->where('method', 'gift_card')->get();
+            $giftCardPaid = (int) $giftCardPayments->sum('amount_minor');
+            $giftCardRefunded = (int) $workspace->operations('sale_returns')->where('sale_id', $saleRecord->id)
+                ->where('refund_method', 'gift_card')->sum('total_minor');
+            if ($data['refund_method'] === 'gift_card') {
+                if ($giftCardPayments->count() !== 1) {
+                    throw ValidationException::withMessages(['refund_method' => 'A gift-card refund requires exactly one original gift-card tender.']);
+                }
+                $giftCardId = (int) $giftCardPayments->first()->gift_card_id;
+                if ($total > (int) $giftCardPayments->first()->amount_minor - $giftCardRefunded) {
+                    throw ValidationException::withMessages(['refund_method' => 'The gift-card refund exceeds the original gift-card tender balance.']);
+                }
+            } elseif ($giftCardPaid > 0) {
+                $otherTenderPaid = (int) $workspace->operations('payments')->where('sale_id', $saleRecord->id)
+                    ->where('method', '<>', 'gift_card')->sum('amount_minor');
+                $otherRefunded = (int) $workspace->operations('sale_returns')->where('sale_id', $saleRecord->id)
+                    ->where('refund_method', '<>', 'gift_card')->sum('total_minor');
+                if ($total > $otherTenderPaid - $otherRefunded) {
+                    throw ValidationException::withMessages(['refund_method' => 'The refund exceeds the amount paid by non-gift-card tenders.']);
+                }
+            }
             if ($data['refund_method'] === 'cash' && $total > ShiftCashBalance::expected($workspace, $shift)) {
                 throw ValidationException::withMessages(['refund_method' => 'The cash refund exceeds the available till balance.']);
             }
@@ -171,10 +194,24 @@ class ReturnsController
                 'tax_minor' => $tax,
                 'total_minor' => $total,
                 'refund_method' => $data['refund_method'],
+                'gift_card_id' => $giftCardId,
                 'reference' => $data['reference'] ?? null,
                 'restocked' => $data['restock'] ?? false,
                 'note' => $data['note'] ?? null,
             ]);
+            if ($giftCardId !== null) {
+                $workspace->records('gift_cards')->where('id', $giftCardId)->lockForUpdate()->firstOrFail();
+                $workspace->records('gift_cards')->where('id', $giftCardId)->increment('balance_minor', $total);
+                DB::table('gift_card_transactions')->insert([
+                    'shop_id' => $workspace->shop,
+                    'gift_card_id' => $giftCardId,
+                    'sale_id' => $saleRecord->id,
+                    'return_id' => $returnId,
+                    'user_id' => $workspace->user->id,
+                    'kind' => 'return',
+                    'amount_minor' => $total,
+                ]);
+            }
             $pointsRestored = array_sum(array_column($lines, 'points_restored'));
             $pointsReversed = array_sum(array_column($lines, 'points_reversed'));
             if ($saleRecord->customer_id !== null && ($pointsRestored > 0 || $pointsReversed > 0)) {
