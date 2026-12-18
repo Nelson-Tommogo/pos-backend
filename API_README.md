@@ -218,7 +218,7 @@ Checkout body:
 
 Accepted tender methods: `cash`, `mpesa`, `card`, `bank_transfer`, `credit`. Use either a single `method` (optionally with `reference`) or `tenders` as an array of `{ "method", "amount_minor", "reference" }`; tender amounts must add up to the total calculated by the API. Credit sales also need `customer_id`. The API controls price, tax, totals, and stock deduction. If an active register exists for the branch, checkout requires that user's open `shift_id`.
 
-Managers (`administrator`, `branch_manager`, or `store_manager`) may supply an optional order-level `discount_minor`. It cannot exceed the item subtotal, is applied before tax, and is included in the idempotency hash. Cashiers cannot submit discounts. A customer returned by the customer directory includes `loyalty_points`; checkout may supply `customer_id` and `loyalty_points_redeemed`. The API earns one point per 100 minor units of item subtotal after discounts (rounded down), and redeems one point for one minor unit before tax. Redemption requires sufficient customer points and cannot exceed the remaining item subtotal. Partial/full returns proportionally restore redeemed points and reverse earned points.
+Managers (`administrator`, `branch_manager`, or `store_manager`) may supply an optional order-level `discount_minor`. It cannot exceed the item subtotal, is applied before tax, and is included in the idempotency hash. Cashiers cannot submit discounts. A customer returned by the customer directory includes `loyalty_points`; checkout may supply `customer_id` and `loyalty_points_redeemed`. The API earns one point per 100 minor units of item subtotal after discounts (rounded down), and redeems one point for one minor unit before tax. Redemption requires sufficient customer points and cannot exceed the remaining item subtotal. Partial/full returns proportionally restore redeemed points and reverse earned points. If previously earned points have already been spent, a return can make the balance negative; points cannot be redeemed until future earnings bring it positive.
 
 Managers can issue gift cards with `POST /gift-cards`:
 
@@ -237,7 +237,7 @@ The response contains the randomly generated `code`, `last_four`, and initial ba
 }
 ```
 
-The API locks and debits each gift-card balance atomically with sale creation. `GET /gift-cards` exposes balances and last four characters only; staff cannot manually post gift-card payments or refund/reload cards through this API.
+The API locks and debits each gift-card balance atomically with sale creation. `GET /gift-cards` exposes balances and last four characters only; staff cannot manually post gift-card payments or reload cards through this API. A return may use `refund_method: "gift_card"` only when the original sale has exactly one gift-card tender; it credits the same card and cannot exceed its original tender amount. Cash refunds on a sale containing a gift-card tender are capped at the non-gift-card tender amount.
 
 M-Pesa checkout uses a provider intent instead of recording an unverified `mpesa` tender:
 

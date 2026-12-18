@@ -128,6 +128,32 @@ final class CheckoutBalancesTest extends PostgresCase
         $this->assertSame(11600, $giftSale['total_minor']);
         $this->assertSame(0, (int) DB::table('gift_cards')->where('id', $gift['id'])->value('balance_minor'));
         $this->assertSame(2, DB::table('gift_card_transactions')->where('gift_card_id', $gift['id'])->count());
+
+        $returnGift = $this->api(201, 'POST', 'gift-cards', [
+            'idempotency_key' => $this->key(), 'amount_minor' => 11600,
+        ], $admin);
+        $giftPaidSale = $this->api(201, 'POST', 'sales/checkout', [
+            'idempotency_key' => $this->key(),
+            'branch_id' => $branch,
+            'shift_id' => $shift,
+            'items' => [['product_id' => $product, 'quantity' => 1]],
+            'method' => 'gift_card',
+            'gift_card_code' => $returnGift['code'],
+        ], $managerToken);
+        $giftRefund = $this->api(201, 'POST', "sales/{$giftPaidSale['id']}/returns", [
+            'idempotency_key' => $this->key(),
+            'shift_id' => $shift,
+            'refund_method' => 'gift_card',
+            'items' => [['product_id' => $product, 'quantity' => 1]],
+        ], $managerToken);
+        $this->assertSame(11600, $giftRefund['total_minor']);
+        $this->assertSame(11600, (int) DB::table('gift_cards')->where('id', $returnGift['id'])->value('balance_minor'));
+        $this->api(422, 'POST', "sales/{$giftSale['id']}/returns", [
+            'idempotency_key' => $this->key(),
+            'shift_id' => $shift,
+            'refund_method' => 'cash',
+            'items' => [['product_id' => $product, 'quantity' => 1]],
+        ], $managerToken);
     }
 
     public function testMpesaIntentReservesStockAndOnlySettlesAfterProviderQuery(): void
