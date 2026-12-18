@@ -22,7 +22,7 @@ class Daraja
             && parse_url($config['callback_url'], PHP_URL_SCHEME) === 'https';
     }
 
-    public function push(int $invoice, int $amountMinor, string $phone): array
+    public function push(int $invoice, int $amountMinor, string $phone, ?string $accountReference = null, string $description = 'POS plan'): array
     {
         return $this->post('/mpesa/stkpush/v1/processrequest', $this->credentials() + [
             'TransactionType' => config('billing.mpesa.transaction_type'),
@@ -31,8 +31,8 @@ class Daraja
             'PartyB' => (string) config('billing.mpesa.shortcode'),
             'PhoneNumber' => $phone,
             'CallBackURL' => config('billing.mpesa.callback_url'),
-            'AccountReference' => 'NS'.strtoupper(base_convert((string) $invoice, 10, 36)),
-            'TransactionDesc' => 'POS plan',
+            'AccountReference' => $accountReference ?? 'NS'.strtoupper(base_convert((string) $invoice, 10, 36)),
+            'TransactionDesc' => $description,
         ]);
     }
 

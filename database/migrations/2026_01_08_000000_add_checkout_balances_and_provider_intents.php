@@ -76,6 +76,7 @@ CREATE TABLE payment_intents (
     provider_reference varchar(40),
     result_code varchar(24),
     checkout jsonb NOT NULL,
+    reservation_released boolean NOT NULL DEFAULT false,
     checked_at timestamptz,
     expires_at timestamptz NOT NULL,
     sale_id bigint,

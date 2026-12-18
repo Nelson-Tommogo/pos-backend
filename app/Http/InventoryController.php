@@ -124,7 +124,7 @@ class InventoryController
         $query = DB::table('inventory')->where($key);
         $inventory = (clone $query)->lockForUpdate()->first();
         $quantity = $inventory->quantity + $delta;
-        if ($quantity < 0 || $quantity > 2147483647) {
+        if ($quantity < $inventory->reserved_quantity || $quantity > 2147483647) {
             throw ValidationException::withMessages(['quantity' => "Stock for product $product would be outside the supported range."]);
         }
         $query->update(['quantity' => $quantity]);

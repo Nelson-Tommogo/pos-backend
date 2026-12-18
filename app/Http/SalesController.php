@@ -3,6 +3,7 @@
 namespace App\Http;
 
 use App\Jobs\SendPosEmail;
+use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -59,7 +60,13 @@ class SalesController
             ->orderByDesc('id')->paginate(50)->withQueryString();
     }
 
-    public function checkout(Request $request, Workspace $workspace, InventoryController $inventory, PaymentsController $payments)
+    public function checkout(
+        Request $request,
+        Workspace $workspace,
+        InventoryController $inventory,
+        PaymentsController $payments,
+        bool $providerSettlement = false,
+    )
     {
         $workspace->authorize(Workspace::SALES);
         $data = $request->validate([
@@ -88,6 +95,10 @@ class SalesController
             'tenders.*.reference' => 'nullable|string|max:160',
             'tenders.*.gift_card_code' => 'nullable|string|max:64',
         ]);
+        if (! $providerSettlement && (($data['method'] ?? null) === 'mpesa'
+            || collect($data['tenders'] ?? [])->contains(fn (array $tender) => $tender['method'] === 'mpesa'))) {
+            throw ValidationException::withMessages(['method' => 'M-Pesa checkout requires a verified payment intent.']);
+        }
         $branch = $workspace->branch($data['branch_id']);
         if (($data['discount_minor'] ?? 0) > 0) {
             $workspace->authorize(Workspace::MANAGERS);
@@ -306,6 +317,19 @@ class SalesController
 
             return response()->json($this->receipt($workspace, $workspace->operations('sales')->where('id', $sale)->firstOrFail()), 201);
         }, 3);
+    }
+
+    public function completeProviderIntent(array $checkout, User $user, string $reference): array
+    {
+        $checkout['method'] = 'mpesa';
+        $checkout['reference'] = $reference;
+        unset($checkout['phone']);
+        $request = Request::create('/api/v1/sales/checkout', 'POST', $checkout);
+        $request->setUserResolver(fn () => $user);
+        $workspace = new Workspace($request);
+        $response = $this->checkout($request, $workspace, app(InventoryController::class), app(PaymentsController::class), true);
+
+        return $response->getData(true);
     }
 
     private function receipt(Workspace $workspace, object $sale): object
