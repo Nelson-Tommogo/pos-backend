@@ -30,17 +30,27 @@ class DirectoryController
             return response()->json($resource === 'products' ? $this->productResponse($record) : $record);
         }
 
-        $data = $request->validate(['q' => 'sometimes|string|max:120', 'barcode' => 'sometimes|string|max:120']);
+        $data = $request->validate([
+            'q' => 'sometimes|string|max:120',
+            'barcode' => 'sometimes|string|max:120',
+            'active' => 'sometimes|boolean',
+        ]);
         if ($resource === 'products' && isset($data['barcode'])) {
             $query->where('barcode', $data['barcode']);
         }
+        if ($resource === 'products' && isset($data['active'])) {
+            $query->where('active', $data['active']);
+        }
         if (isset($data['q'])) {
             $column = $resource === 'expenses' ? 'description' : 'name';
-            $query->where(function ($query) use ($resource, $column, $data): void {
-                $query->where($column, 'ilike', '%'.$data['q'].'%');
+            $term = $this->escapeLike($data['q']).'%';
+            $query->where(function ($query) use ($resource, $column, $term, $data): void {
                 if ($resource === 'products') {
-                    $query->orWhere('sku', 'ilike', '%'.$data['q'].'%')
+                    $query->whereRaw('lower(name) LIKE lower(?)', [$term])
+                        ->orWhereRaw('lower(sku) LIKE lower(?)', [$term])
                         ->orWhere('barcode', $data['q']);
+                } else {
+                    $query->where($column, 'ilike', '%'.$data['q'].'%');
                 }
             });
         }
@@ -48,6 +58,41 @@ class DirectoryController
         $records = $query->orderBy('id')->paginate(50);
 
         return $resource === 'products' ? $records->through(fn ($product) => $this->productResponse($product)) : $records;
+    }
+
+    public function lookup(Request $request, Workspace $workspace)
+    {
+        $workspace->authorizeDirectoryRead('products');
+        $data = $request->validate(['barcode' => 'required|string|max:120']);
+        $product = $workspace->records('products')->where('barcode', $data['barcode'])->first();
+
+        abort_if($product === null || ! $product->active, 404);
+
+        return response()->json($this->productResponse($product));
+    }
+
+    public function search(Request $request, Workspace $workspace)
+    {
+        $workspace->authorizeDirectoryRead('products');
+        $data = $request->validate(['q' => 'required|string|min:1|max:120']);
+        $term = $this->escapeLike($data['q']).'%';
+        $products = $workspace->records('products')
+            ->where('active', true)
+            ->where(function ($query) use ($term, $data): void {
+                $query->whereRaw('lower(name) LIKE lower(?)', [$term])
+                    ->orWhereRaw('lower(sku) LIKE lower(?)', [$term])
+                    ->orWhere('barcode', $data['q']);
+            })
+            ->orderByRaw('CASE WHEN lower(sku) = lower(?) THEN 0 WHEN lower(name) = lower(?) THEN 1 ELSE 2 END', [$data['q'], $data['q']])
+            ->orderBy('name')
+            ->limit(50)
+            ->get();
+
+        if (in_array($workspace->user->role, ['cashier', 'teller'], true)) {
+            $products->each(fn ($product) => unset($product->cost_minor));
+        }
+
+        return response()->json($products->map(fn ($product) => $this->productResponse($product)));
     }
 
     public function uploadProductImage(Request $request, Workspace $workspace, int $id)
@@ -161,6 +206,15 @@ class DirectoryController
             'barcode' => ['nullable', 'string', 'max:120', $unique('barcode')],
             'category' => 'nullable|string|max:120',
             'variant' => 'nullable|string|max:120',
+            'variants' => 'sometimes|array|list|max:100',
+            'variants.*' => 'required|array:size,color',
+            'variants.*.size' => 'nullable|string|max:64',
+            'variants.*.color' => 'nullable|string|max:64',
+            'unit' => "$required|in:piece,kg",
+            'tax_bps' => 'nullable|integer|between:0,10000',
+            'tax_inclusive' => 'sometimes|boolean',
+            'active' => 'sometimes|boolean',
+            'low_stock_threshold' => 'sometimes|integer|between:0,1000000',
             'price_minor' => "$required|integer|between:0,1000000000",
             'cost_minor' => "$required|integer|between:0,1000000000",
         ])->validate();
@@ -226,5 +280,10 @@ class DirectoryController
         $rule = Rule::unique($table, $column)->where('shop_id', $workspace->shop);
 
         return $id === null ? $rule : $rule->ignore($id);
+    }
+
+    private function escapeLike(string $value): string
+    {
+        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
     }
 }
