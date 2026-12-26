@@ -144,7 +144,19 @@ Login returns `{ "user": { ... }, "token": "..." }`. Tokens expire after 12 hour
 | `PATCH` | `/users/{id}` | Shop administrator | Update supplied user fields: `name`, `email`, `password`, `role`, `branch_id`. |
 | `POST` | `/users/invitations` | Shop administrator | `{ "name": "...", "email": "...", "role": "...", "branch_id": 1 }`; sends account setup email. |
 
-Available shop roles: `administrator`, `branch_manager`, `store_manager`, `cashier`, `teller`, `accountant`, `stock_clerk`. Every role except `administrator` must be assigned a branch. The API derives shop scope from the signed-in account; do not send a `shop_id` to choose another tenant.
+Available built-in shop roles: `administrator`, `branch_manager`, `store_manager`, `cashier`, `teller`, `accountant`, `stock_clerk`. Business-scoped roles have no branch assignment; branch-scoped roles require one. The API derives shop scope from the signed-in account; do not send a `shop_id` to choose another tenant.
+
+### Role-based access control
+
+| Method | Route | Access / request |
+| --- | --- | --- |
+| `GET` | `/roles` | Role manager; list built-in and custom roles plus the assignable permission catalog. Platform admin must include `?shop_id={shop}`. |
+| `GET` | `/roles/{role}` | Role manager; read one role in the active shop scope. |
+| `POST` | `/roles` | Role manager; `{ "name": "Sales associate", "scope": "branch", "permissions": ["sales.read", "sales.create"] }`. Platform admin also supplies `shop_id`. |
+| `PUT` / `PATCH` | `/roles/{role}` | Role manager; update a custom role's `name`, `scope`, or `permissions`. Built-in roles are immutable. |
+| `DELETE` | `/roles/{role}` | Role manager; delete an unused custom role. Roles assigned to users cannot be deleted. |
+
+`platform_admin` is a separate global account, cannot be created through shop role management, and must select a target shop for shop-scoped APIs. Shop administrators can only manage roles in their own shop. A custom role cannot grant permissions the acting user does not have. Built-in role names remain available for compatibility; users assigned custom roles store the returned `role_key` in their `role` field. `scope: "branch"` requires a branch assignment; `scope: "business"` is shop-wide. The backend checks the resolved role permissions and tenant/branch scope on protected actions; hiding a frontend control is not authorization.
 
 ## Directories and imports
 
