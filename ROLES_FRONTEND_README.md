@@ -220,7 +220,6 @@ All errors use the common envelope:
   "meta": null,
   "errors": {
     "status": 422,
-    "status": 422,
     "code": "validation_error",
     "message": "The given data was invalid.",
     "details": { "permissions.0": ["The selected permissions.0 is invalid."] }

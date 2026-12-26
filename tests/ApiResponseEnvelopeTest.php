@@ -100,6 +100,7 @@ final class ApiResponseEnvelopeTest extends TestCase
     {
         $csv = new Response("name,sku\n", 200, ['Content-Type' => 'text/csv']);
         $callback = new JsonResponse(['ResultCode' => 0, 'ResultDesc' => 'Accepted']);
+        $preflight = new Response('', 204);
 
         self::assertSame($csv, ApiResponseEnvelope::wrap($csv, Request::create('/api/v1/products/template')));
         self::assertSame($callback, ApiResponseEnvelope::wrap(
@@ -108,5 +109,9 @@ final class ApiResponseEnvelopeTest extends TestCase
         ));
         self::assertSame("name,sku\n", $csv->getContent());
         self::assertSame(['ResultCode' => 0, 'ResultDesc' => 'Accepted'], $callback->getData(true));
+        self::assertSame($preflight, ApiResponseEnvelope::wrap(
+            $preflight,
+            Request::create('/api/v1/me', 'OPTIONS'),
+        ));
     }
 }

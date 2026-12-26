@@ -2,7 +2,7 @@
 
 Frontend integration guide for the local Laravel API. This documents the registered `/api/v1` routes and the seeded local demo accounts.
 
-> **Response contract:** All JSON API responses use the standard
+> **Response contract:** All frontend-facing JSON API responses use the standard
 > `{ "data": ..., "meta": ..., "errors": ... }` envelope. See
 > [API_FRONTEND_README.md](./API_FRONTEND_README.md) for the consolidated
 > frontend guide and [ROLES_FRONTEND_README.md](./ROLES_FRONTEND_README.md)
@@ -103,7 +103,7 @@ Keep the returned token in the frontend's authenticated-session state and attach
 - Use JSON for normal reads and writes. Uploads use `multipart/form-data`.
 - Money values use integer minor currency units: KES 125.50 is `12550`. The shop currency defaults to KES.
 - IDs in route paths are numeric. `{id}`, `{shop}`, `{branch}`, `{product}`, `{register}`, `{sale}`, `{shift}`, `{customer}`, `{invoice}`, and `{attempt}` are returned by earlier requests.
-- Every JSON response under `/api/v1` uses the same top-level structure:
+- Every frontend-facing JSON response under `/api/v1` uses the same top-level structure:
 
   ```json
   {
@@ -123,8 +123,8 @@ Keep the returned token in the frontend's authenticated-session state and attach
 - Successful create endpoints retain their `201` status. Empty success
   responses such as logout and delete now return `200` with `"data": null`.
 - Provider-specific M-Pesa callbacks are intentionally not wrapped because
-  they require the provider's callback response contract. CSV downloads and
-  other non-JSON file responses are also unchanged.
+  they require the provider's callback response contract. Browser CORS
+  `OPTIONS` preflight and CSV/file responses are also unchanged.
 - Common HTTP errors: `401` missing/invalid token, `403` permission or branch
   scope denied, `404` record not found in your scope, `409` conflicting
   operation, `422` invalid fields/request, and `429` rate limit.

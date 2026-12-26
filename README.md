@@ -99,34 +99,34 @@ ADMIN_PASSWORD='LocalOnly-Demo-123!'
 JSON=(-H 'Accept: application/json' -H 'Content-Type: application/json')
 
 SUPER_TOKEN=$(curl -fsS "${JSON[@]}" "$API/auth/login" \
-  -d '{"email":"alex@northstar.store","password":"password123"}' | jq -er '.token')
+  -d '{"email":"alex@northstar.store","password":"password123"}' | jq -er '.data.token')
 
 SHOP_ID=$(curl -fsS "${JSON[@]}" -H "Authorization: Bearer $SUPER_TOKEN" "$API/shops" \
   -d "$(jq -n --arg email "$ADMIN_EMAIL" --arg password "$ADMIN_PASSWORD" \
-    '{shop_name:"Northstar Demo",name:"Shop Administrator",email:$email,password:$password}')" | jq -er '.shop_id')
+    '{shop_name:"Northstar Demo",name:"Shop Administrator",email:$email,password:$password}')" | jq -er '.data.shop_id')
 
 ADMIN_TOKEN=$(curl -fsS "${JSON[@]}" "$API/auth/login" \
   -d "$(jq -n --arg email "$ADMIN_EMAIL" --arg password "$ADMIN_PASSWORD" \
-    '{email:$email,password:$password}')" | jq -er '.token')
+    '{email:$email,password:$password}')" | jq -er '.data.token')
 AUTH=(-H "Authorization: Bearer $ADMIN_TOKEN")
 
 BRANCH_ID=$(curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/branches" \
-  -d '{"name":"Main Branch"}' | jq -er '.id')
+  -d '{"name":"Main Branch"}' | jq -er '.data.id')
 PRODUCT_ID=$(curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/products" \
-  -d '{"name":"Tea","sku":"TEA-001","barcode":"0012345","price_minor":15000,"cost_minor":9000}' | jq -er '.id')
+  -d '{"name":"Tea","sku":"TEA-001","barcode":"0012345","price_minor":15000,"cost_minor":9000}' | jq -er '.data.id')
 CASHIER_ID=$(curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/users" \
   -d "$(jq -n --arg email "cashier-${STAMP}@example.com" --arg password "$ADMIN_PASSWORD" \
     --argjson branch "$BRANCH_ID" \
-    '{name:"Register Cashier",email:$email,password:$password,role:"cashier",branch_id:$branch}')" | jq -er '.id')
+    '{name:"Register Cashier",email:$email,password:$password,role:"cashier",branch_id:$branch}')" | jq -er '.data.id')
 CASHIER_TOKEN=$(curl -fsS "${JSON[@]}" "$API/auth/login" \
   -d "$(jq -n --arg email "cashier-${STAMP}@example.com" --arg password "$ADMIN_PASSWORD" \
-    '{email:$email,password:$password}')" | jq -er '.token')
+    '{email:$email,password:$password}')" | jq -er '.data.token')
 REGISTER_ID=$(curl -fsS "${JSON[@]}" -H "Authorization: Bearer $ADMIN_TOKEN" "$API/registers" \
   -d "$(jq -n --argjson branch "$BRANCH_ID" --argjson user "$CASHIER_ID" \
-    '{branch_id:$branch,assigned_user_id:$user,name:"Main till"}')" | jq -er '.id')
+    '{branch_id:$branch,assigned_user_id:$user,name:"Main till"}')" | jq -er '.data.id')
 SHIFT_ID=$(curl -fsS "${JSON[@]}" -H "Authorization: Bearer $CASHIER_TOKEN" "$API/registers/$REGISTER_ID/shifts" \
   -d "$(jq -n --arg key "$(php -r 'require "vendor/autoload.php"; echo Illuminate\Support\Str::uuid();')" \
-    '{idempotency_key:$key,opening_cash_minor:0}')" | jq -er '.id')
+    '{idempotency_key:$key,opening_cash_minor:0}')" | jq -er '.data.id')
 
 curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/inventory/adjustments" \
   -d "$(jq -n --argjson branch "$BRANCH_ID" --argjson product "$PRODUCT_ID" \
@@ -135,7 +135,7 @@ curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/inventory/adjustments" \
 CHECKOUT_KEY=$(php -r 'require "vendor/autoload.php"; echo Illuminate\Support\Str::uuid();')
 SALE_ID=$(curl -fsS "${JSON[@]}" -H "Authorization: Bearer $CASHIER_TOKEN" "$API/sales/checkout" \
   -d "$(jq -n --arg key "$CHECKOUT_KEY" --argjson branch "$BRANCH_ID" --argjson shift "$SHIFT_ID" --argjson product "$PRODUCT_ID" \
-    '{idempotency_key:$key,branch_id:$branch,shift_id:$shift,items:[{product_id:$product,quantity:2}],method:"cash"}')" | jq -er '.id')
+    '{idempotency_key:$key,branch_id:$branch,shift_id:$shift,items:[{product_id:$product,quantity:2}],method:"cash"}')" | jq -er '.data.id')
 
 curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/receipts/$SALE_ID" | jq
 curl -fsS "${JSON[@]}" "${AUTH[@]}" "$API/analytics?branch_id=$BRANCH_ID" | jq
@@ -148,9 +148,9 @@ Expected results are 8 units remaining, a KES 300 receipt at the default zero ta
 
 ## Connect Nuxt
 
-Use `http://localhost:8000/api/v1` as the local API base. Send `Accept: application/json` and include `Authorization: Bearer <token>` on authenticated requests. JSON writes use `Content-Type: application/json`. The API returns JSON validation errors as `422` and uses `401` for missing or expired authentication, `403` for forbidden operations, and `404` for unavailable records. Most lists return 50 records per page in `data`, along with pagination metadata such as `current_page`, `last_page`, and `total`. The audit trail uses simple pagination with next and previous links.
+For the response envelope, pagination format, copyable fetch helper, and complete endpoint map, use [POS API frontend guide](API_FRONTEND_README.md). Every JSON response has `data`, `meta`, and `errors`; read the endpoint payload from `response.data` and pagination from `response.meta.pagination`. Use [API_README.md](API_README.md) for request fields and workflow-specific rules.
 
-1. Call `POST /auth/login` with `email` and `password`. The response includes `user` and a bearer token valid for 12 hours.
+1. Call `POST /auth/login` with `email` and `password`. The envelope's `data` contains `user` and a bearer token valid for 12 hours.
 2. As the super admin, call `POST /shops` with `shop_name`, `name`, `email`, and `password`. To add an administrator to an existing shop, call `POST /shops/{shop}/administrators` with `name`, `email`, and `password`. The API assigns the `administrator` role from the route and uses the shop in the URL.
 3. Sign in as that shop administrator, create a branch, and add staff. Use `GET /me` to initialize role-aware navigation. Shop and branch authorization are enforced by the API based on the authenticated user.
 4. Use `POST /auth/forgot-password` with `email` and `POST /auth/reset-password` with `email`, `token`, `password`, and `password_confirmation`. The reset revokes active tokens. `POST /auth/logout` revokes the current token.

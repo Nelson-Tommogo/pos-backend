@@ -10,7 +10,7 @@ final class ApiResponseEnvelope
 {
     public static function wrap(Response $response, Request $request): Response
     {
-        if (! $request->is('api/v1/*') || self::isProviderCallback($request)) {
+        if (! $request->is('api/v1/*') || $request->isMethod('OPTIONS') || self::isProviderCallback($request)) {
             return $response;
         }
 
@@ -87,11 +87,7 @@ final class ApiResponseEnvelope
             return null;
         }
 
-        try {
-            return json_decode((string) $response->getContent(), true, flags: JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return null;
-        }
+        return json_decode((string) $response->getContent(), true, flags: JSON_THROW_ON_ERROR);
     }
 
     private static function isEnvelope(mixed $payload): bool

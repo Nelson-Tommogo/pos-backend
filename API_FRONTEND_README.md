@@ -4,6 +4,10 @@ This is the frontend-oriented map of the POS API: how to authenticate, read
 responses, and which endpoint family implements each screen/workflow. All paths
 below are relative to `/api/v1`.
 
+The JSON response envelope is a breaking change for clients that previously
+read endpoint fields directly. Update clients to read the payload from `data`
+and pagination from `meta.pagination`.
+
 - For request bodies, field rules, and complete workflow details, use
   [API_README.md](./API_README.md).
 - For role administration and permission behavior, use
@@ -36,8 +40,9 @@ key. See [Roles frontend guide](./ROLES_FRONTEND_README.md).
 
 ## 2. One response shape for JSON APIs
 
-Every JSON response under `/api/v1` uses this shape. HTTP status codes remain
-meaningful and should still be checked.
+Every frontend-facing JSON response under `/api/v1` uses this shape. The two
+M-Pesa callback routes keep their provider-defined body. HTTP status codes
+remain meaningful and should still be checked.
 
 ### Successful response
 
@@ -88,7 +93,6 @@ the query string to request another page.
   "meta": null,
   "errors": {
     "status": 422,
-    "status": 422,
     "code": "validation_error",
     "message": "The given data was invalid.",
     "details": {
@@ -112,9 +116,10 @@ Logout, deletes, and other formerly body-less success operations return HTTP
 { "data": null, "meta": { "pagination": null }, "errors": null }
 ```
 
-CSV template downloads remain file responses and are not JSON envelopes. The
-two M-Pesa callback routes also retain their provider-required response shape
-and are not frontend endpoints.
+Provider-specific M-Pesa callbacks are intentionally not wrapped because they
+require the provider's callback response contract. Browser CORS `OPTIONS`
+preflight responses are also unchanged. CSV template downloads remain file
+responses and are not JSON envelopes.
 
 ## 3. Small fetch helper
 
@@ -334,5 +339,5 @@ The frontend should not create duplicate audit events.
   or refund operation; do not reuse it for different input.
 - Offline mode: persist the local sale queue across app restarts, then replay
   through `POST /sync/sales`. Server prices, stock, and receipt numbering win.
-- Provider callback responses and file downloads are the only intentional
-  non-envelope exceptions for `/api/v1`.
+- Provider callback responses, CORS preflight responses, and file downloads
+  are the intentional non-envelope exceptions for `/api/v1`.
