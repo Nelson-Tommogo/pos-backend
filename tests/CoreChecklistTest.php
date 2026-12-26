@@ -117,6 +117,14 @@ final class CoreChecklistTest extends PostgresCase
         $this->assertSame('synced', $first['sync_status']);
         $this->assertSame($first['sale']['id'], $second['sale']['id']);
         $this->assertSame(9, $this->api(200, 'GET', "inventory/$branch/$product", token: $admin)['quantity']);
+        $conflictedOfflineSale = array_replace($offlineSale, [
+            'client_uuid' => $this->key(),
+            'items' => [['product_id' => $product, 'quantity' => 100]],
+        ]);
+        $conflict = $this->api(200, 'POST', 'sync/sales', ['sales' => [$conflictedOfflineSale]], $cashier)['sales'][0];
+        $this->assertSame('conflict', $conflict['sync_status']);
+        $syncStatus = $this->api(200, 'GET', 'sync/sales/'.$conflictedOfflineSale['client_uuid'], token: $cashier);
+        $this->assertSame('conflict', $syncStatus['sync_status']);
         $this->assertSame(1, $this->api(200, 'GET', "reports/sales/today?timezone=Africa%2FNairobi", token: $admin)['totals']['sale_count']);
         $topProduct = $this->api(200, 'GET', 'reports/products/top', token: $admin)['products'][0]['product_id'];
         $this->assertSame($product, (int) $topProduct);

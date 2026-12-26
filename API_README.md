@@ -206,6 +206,7 @@ Typical fields:
 | `POST` | `/sales/{sale}/override-price` | Manager/admin price approval; `{ "product_id": 1, "price_minor": 900, "reason": "..." }`. |
 | `POST` | `/sales/{sale}/complete` | Finalize a draft with an `idempotency_key` and the normal checkout tender/customer fields. Stock, payments, and receipt are committed atomically. |
 | `POST` | `/sync/sales` | Replay up to 50 offline sale requests using each local `client_uuid`; server price/stock are authoritative and each result is `synced` or `conflict`. |
+| `GET` | `/sync/sales/{client_uuid}` | Read the persisted sync result for the authenticated user; managers can read within their shop scope. |
 | `GET` | `/sales` or `/sales/{id}` | Read/filter sales. |
 | `GET` | `/sales/{sale}/receipt?reprint=1` | Return the immutable finalized receipt snapshot, same sequential receipt number, with `is_reprint: true`. |
 | `GET` | `/receipts` or `/receipts/{id}` | Read/filter receipt records. |
