@@ -73,9 +73,12 @@ class ReturnsController
             $originalItems = collect(json_decode($saleRecord->items, true))->keyBy('product_id');
             $alreadyReturned = DB::table('sale_return_items')
                 ->where('shop_id', $workspace->shop)->where('sale_id', $saleRecord->id)
-                ->select('product_id')->selectRaw('sum(quantity)::integer AS quantity')
+                ->select('product_id')
+                ->selectRaw('sum(quantity)::integer AS quantity, sum(tax_minor)::bigint AS tax_minor')
                 ->groupBy('product_id')->get()->keyBy('product_id');
             $requestedSubtotal = 0;
+            $requestedTax = 0;
+            $hasLineTax = true;
             $fullyReturned = true;
             $lines = [];
             foreach ($data['items'] as $item) {
@@ -97,6 +100,18 @@ class ReturnsController
                     $returnedQuantity + $item['quantity'],
                     (int) $original['quantity'],
                 ) - $this->multiplyDivide($netLineTotal, $returnedQuantity, (int) $original['quantity']);
+                $lineTax = null;
+                if (array_key_exists('tax_minor', $original)) {
+                    $originalLineTax = (int) $original['tax_minor'];
+                    $lineTax = $this->multiplyDivide(
+                        $originalLineTax,
+                        $returnedQuantity + $item['quantity'],
+                        (int) $original['quantity'],
+                    ) - $this->multiplyDivide($originalLineTax, $returnedQuantity, (int) $original['quantity']);
+                    $requestedTax += $lineTax;
+                } else {
+                    $hasLineTax = false;
+                }
                 $pointsRestored = $this->proportionalReturn(
                     (int) ($original['loyalty_points_redeemed'] ?? 0),
                     $returnedQuantity,
@@ -113,6 +128,7 @@ class ReturnsController
                 $lines[] = $item + [
                     'unit_price_minor' => (int) $original['price_minor'],
                     'subtotal_minor' => $lineSubtotal,
+                    'tax_minor' => $lineTax,
                     'points_restored' => $pointsRestored,
                     'points_reversed' => $pointsReversed,
                 ];
@@ -128,16 +144,20 @@ class ReturnsController
                     break;
                 }
             }
-            $previousTax = (int) DB::table('sale_returns')->where('shop_id', $workspace->shop)
-                ->where('sale_id', $saleRecord->id)->sum('tax_minor');
-            $tax = $fullyReturned
-                ? (int) $saleRecord->tax_minor - $previousTax
-                : min(
-                    (int) $saleRecord->tax_minor - $previousTax,
-                    intdiv($requestedSubtotal, 10000) * $saleRecord->tax_bps
-                        + intdiv(($requestedSubtotal % 10000) * $saleRecord->tax_bps + 5000, 10000),
-                );
-            $this->allocateTax($lines, $tax, $saleRecord->tax_bps);
+            if ($hasLineTax) {
+                $tax = $requestedTax;
+            } else {
+                $previousTax = (int) DB::table('sale_returns')->where('shop_id', $workspace->shop)
+                    ->where('sale_id', $saleRecord->id)->sum('tax_minor');
+                $tax = $fullyReturned
+                    ? (int) $saleRecord->tax_minor - $previousTax
+                    : min(
+                        (int) $saleRecord->tax_minor - $previousTax,
+                        intdiv($requestedSubtotal, 10000) * $saleRecord->tax_bps
+                            + intdiv(($requestedSubtotal % 10000) * $saleRecord->tax_bps + 5000, 10000),
+                    );
+                $this->allocateTax($lines, $tax, $saleRecord->tax_bps);
+            }
             $total = $requestedSubtotal + $tax;
             $paymentId = null;
             if (isset($data['payment_id'])) {
