@@ -314,4 +314,80 @@ final class CoreChecklistTest extends PostgresCase
         $this->assertSame(500, $serviceSale['total_minor']);
         $this->assertSame(0, DB::table('inventory')->where('product_id', $service['id'])->count());
     }
+
+    public function testShopScopedRolesAndPermissionBasedAuthorization(): void
+    {
+        $platform = $this->platform();
+        [$admin, $shopId] = $this->shop($platform, 'custom-roles');
+        $branch = $this->branch($admin);
+        [, $otherShopId] = $this->shop($platform, 'other-role-shop');
+        [$cashierToken] = $this->cashier($admin, $branch);
+
+        $role = $this->api(201, 'POST', 'roles', [
+            'name' => 'Sales associate',
+            'scope' => 'branch',
+            'permissions' => [
+                'sales.read', 'sales.create', 'sales.cart.manage', 'sales.sync',
+                'payments.process', 'refunds.request', 'receipts.read',
+                'products.read', 'customers.read', 'shifts.read', 'shifts.manage',
+                'cash_movements.manage', 'registers.read',
+            ],
+        ], $admin);
+        $this->assertSame('custom_sales_associate', $role['role_key']);
+        $this->assertSame($shopId, $role['shop_id']);
+
+        $roleIndex = $this->api(200, 'GET', 'roles', token: $admin);
+        $this->assertContains('sales.create', $roleIndex['permissions']);
+        $this->assertSame($role['id'], collect($roleIndex['roles'])->firstWhere('id', $role['id'])['id']);
+        $this->api(403, 'GET', 'roles', token: $cashierToken);
+        $this->api(403, 'POST', 'roles', [
+            'name' => 'Cashier role',
+            'scope' => 'branch',
+            'permissions' => ['sales.read'],
+        ], $cashierToken);
+
+        $platformRole = $this->api(201, 'POST', 'roles', [
+            'shop_id' => $otherShopId,
+            'name' => 'Platform-created cashier',
+            'scope' => 'branch',
+            'permissions' => ['sales.read', 'sales.create', 'products.read'],
+        ], $platform);
+        $this->assertSame($otherShopId, $platformRole['shop_id']);
+        $this->api(404, 'GET', "roles/{$platformRole['id']}", token: $admin);
+
+        $user = $this->api(201, 'POST', 'users', [
+            'name' => 'Custom cashier',
+            'email' => 'custom-cashier@example.test',
+            'password' => self::PASSWORD,
+            'role' => $role['role_key'],
+            'branch_id' => $branch,
+        ], $admin);
+        $cashier = $this->api(200, 'POST', 'auth/login', [
+            'email' => 'custom-cashier@example.test',
+            'password' => self::PASSWORD,
+        ])['token'];
+        $this->api(403, 'POST', 'products', [
+            'name' => 'Not allowed', 'sku' => 'CUSTOM-NO-PRODUCTS',
+            'price_minor' => 100, 'cost_minor' => 50,
+        ], $cashier);
+
+        $product = $this->api(201, 'POST', 'products', [
+            'name' => 'Permitted product', 'sku' => 'CUSTOM-POS-ITEM',
+            'price_minor' => 1000, 'cost_minor' => 500,
+        ], $admin);
+        $this->api(200, 'POST', 'inventory/adjustments', [
+            'branch_id' => $branch, 'product_id' => $product['id'], 'delta' => 2, 'note' => 'Opening stock',
+        ], $admin);
+        $sale = $this->api(201, 'POST', 'sales/checkout', [
+            'idempotency_key' => $this->key(),
+            'branch_id' => $branch,
+            'items' => [['product_id' => $product['id'], 'quantity' => 1]],
+            'method' => 'cash',
+        ], $cashier);
+        $this->assertSame($user['id'], $sale['user_id']);
+        $this->api(403, 'GET', 'settings', token: $cashier);
+
+        $this->api(409, 'DELETE', "roles/{$role['id']}", [], $admin);
+        $this->assertSame($otherShopId, $this->api(200, 'GET', 'roles', ['shop_id' => $otherShopId], $platform)['shop_id']);
+    }
 }

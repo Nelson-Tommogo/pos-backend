@@ -27,9 +27,7 @@ class RolesController
     {
         $workspace->authorizePermission('roles.manage');
 
-        return response()->json($this->present(
-            $workspace->records('roles')->where('id', $role)->firstOrFail(),
-        ));
+        return response()->json($this->present($workspace->records('roles')->where('id', $role)->firstOrFail()));
     }
 
     public function store(Request $request, Workspace $workspace)
@@ -115,7 +113,7 @@ class RolesController
         }
 
         return $request->validate([
-            'name' => ["$required", 'string', 'max:80', $nameUnique],
+            'name' => ["$required", 'string', 'max:80', 'regex:/\A[\pL\pN][\pL\pN _.-]{0,79}\z/u', $nameUnique],
             'scope' => "$required|in:business,branch",
             'permissions' => "$required|array|list|min:1|max:".count(RoleCatalog::PERMISSIONS),
             'permissions.*' => ['required', 'string', 'distinct', Rule::in(RoleCatalog::PERMISSIONS)],

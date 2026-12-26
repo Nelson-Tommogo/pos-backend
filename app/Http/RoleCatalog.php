@@ -95,7 +95,7 @@ final class RoleCatalog
                 'name' => 'Accountant',
                 'scope' => 'branch',
                 'permissions' => [
-                    'sales.read', 'payments.read', 'products.read', 'products.cost.read',
+                    'sales.read', 'sales.read.all', 'payments.read', 'products.read', 'products.cost.read',
                     'customers.read', 'expenses.read', 'reports.read', 'shifts.read',
                     'suppliers.read',
                 ],
