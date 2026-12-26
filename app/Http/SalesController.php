@@ -95,7 +95,12 @@ class SalesController
         if ($registerId !== null) {
             $this->assertRegisterForSale($workspace, $branch, $registerId);
         }
-        $requestHash = hash('sha256', json_encode([$branch, $registerId, $items], JSON_THROW_ON_ERROR));
+        $requestHash = hash('sha256', json_encode([
+            $branch,
+            $registerId,
+            $data['device_id'] ?? null,
+            $items,
+        ], JSON_THROW_ON_ERROR));
 
         return DB::transaction(function () use ($workspace, $data, $branch, $registerId, $items, $requestHash) {
             DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
@@ -144,7 +149,7 @@ class SalesController
             $this->authorizeCartMutation($workspace, $cart);
             abort_if($cart->state !== 'draft', 409, 'A completed cart cannot be changed.');
 
-                $workspace->records('sale_carts')->where('id', $sale)->update([
+            $workspace->records('sale_carts')->where('id', $sale)->update([
                 'items' => json_encode($items, JSON_THROW_ON_ERROR),
                 'approved_prices' => '{}',
                 'price_approved_by' => null,
@@ -387,6 +392,7 @@ class SalesController
             'items.*.quantity' => 'required|integer|between:1,10000',
             'method' => ['required_without:tenders', 'prohibited_with:tenders', Rule::in([...self::TENDER_METHODS, 'credit'])],
             'reference' => 'nullable|string|max:160',
+            'amount_tendered_minor' => 'sometimes|integer|between:1,2000000000000000',
             'gift_card_code' => 'required_if:method,gift_card|prohibited_unless:method,gift_card|string|max:64',
             'tenders' => 'required_without:method|prohibited_with:method|array|list|min:1|max:5',
             'tenders.*' => 'required|array:method,amount_minor,amount_tendered_minor,reference,gift_card_code',
@@ -547,10 +553,14 @@ class SalesController
             $tenders = $data['tenders'] ?? [[
                 'method' => $data['method'],
                 'amount_minor' => $total,
-                'amount_tendered_minor' => $data['amount_tendered_minor'] ?? $total,
                 'reference' => $data['reference'] ?? null,
                 'gift_card_code' => $data['gift_card_code'] ?? null,
             ]];
+            if (! isset($data['tenders']) && $data['method'] === 'cash') {
+                $tenders[0]['amount_tendered_minor'] = $data['amount_tendered_minor'] ?? $total;
+            } elseif (! isset($data['tenders']) && isset($data['amount_tendered_minor'])) {
+                throw ValidationException::withMessages(['amount_tendered_minor' => 'Only cash payments may include an amount tendered.']);
+            }
             if (array_sum(array_column($tenders, 'amount_minor')) !== $total) {
                 throw ValidationException::withMessages(['tenders' => 'Tender amounts must equal the sale total.']);
             }
