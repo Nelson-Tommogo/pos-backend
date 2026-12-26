@@ -173,7 +173,7 @@ class RegisterController
             'order_count' => (int) (clone $sales)->count(),
             'total_minor' => (int) (clone $sales)->sum('total_minor'),
         ];
-        $report->payment_breakdown = $payments->selectRaw('method, sum(amount_minor)::bigint AS total_minor')
+        $report->payment_breakdown = (clone $payments)->selectRaw('method, sum(amount_minor)::bigint AS total_minor')
             ->groupBy('method')->orderBy('method')->get();
         $report->cash_in_minor = (int) (clone $cashMovements)->where('direction', 'in')->sum('amount_minor');
         $report->cash_out_minor = (int) (clone $cashMovements)->where('direction', 'out')->sum('amount_minor');

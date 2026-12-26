@@ -59,15 +59,32 @@ class PaymentsController
             }
 
             $saleRecord = $workspace->operations('sales')->where('id', $sale)->lockForUpdate()->firstOrFail();
-            $creditDue = (int) $workspace->operations('payments')->where('sale_id', $sale)
-                ->where('method', 'credit')->where('status', 'confirmed')->sum('amount_minor');
-            $creditRefunds = (int) $workspace->operations('sale_returns')->where('sale_id', $sale)
-                ->where('refund_method', 'credit')->sum('total_minor');
-            $creditDue -= $creditRefunds;
-            $settledOrPending = (int) $workspace->operations('payments')->where('sale_id', $sale)
-                ->where('method', '<>', 'credit')->whereIn('status', ['pending', 'confirmed'])
-                ->sum('amount_minor');
-            if ($creditDue <= $settledOrPending || (int) $data['amount_minor'] > $creditDue - $settledOrPending) {
+            $netSaleTotal = max(
+                0,
+                (int) $saleRecord->total_minor
+                    - (int) $workspace->operations('sale_returns')->where('sale_id', $sale)->sum('total_minor'),
+            );
+            $settlementPayments = $workspace->operations('payments')->where('sale_id', $sale)
+                ->where('method', '<>', 'credit')->whereIn('status', ['pending', 'confirmed', 'refunded'])
+                ->get(['id', 'amount_minor', 'refunded_minor']);
+            $linkedRefunds = $workspace->operations('sale_returns')->where('sale_id', $sale)
+                ->whereIn('payment_id', $settlementPayments->pluck('id'))
+                ->select('payment_id')->selectRaw('sum(total_minor)::bigint AS total_minor')
+                ->groupBy('payment_id')->get()->keyBy('payment_id');
+            $settledOrPending = 0;
+            foreach ($settlementPayments as $settlementPayment) {
+                $reversed = max(
+                    (int) $settlementPayment->refunded_minor,
+                    (int) ($linkedRefunds->get($settlementPayment->id)->total_minor ?? 0),
+                );
+                $settledOrPending += max(0, (int) $settlementPayment->amount_minor - $reversed);
+            }
+            $settledOrPending = max(
+                0,
+                $settledOrPending - (int) $workspace->operations('sale_returns')->where('sale_id', $sale)
+                    ->whereNull('payment_id')->where('refund_method', '<>', 'credit')->sum('total_minor'),
+            );
+            if ($netSaleTotal <= $settledOrPending || (int) $data['amount_minor'] > $netSaleTotal - $settledOrPending) {
                 throw ValidationException::withMessages(['amount_minor' => 'The payment exceeds the outstanding sale balance.']);
             }
 

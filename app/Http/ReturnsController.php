@@ -178,7 +178,7 @@ class ReturnsController
             }
             $giftCardId = null;
             $giftCardPayments = $workspace->operations('payments')->where('sale_id', $saleRecord->id)
-                ->where('method', 'gift_card')->get();
+                ->where('method', 'gift_card')->whereIn('status', ['confirmed', 'refunded'])->get();
             $giftCardPaid = (int) $giftCardPayments->sum('amount_minor');
             $giftCardRefunded = (int) $workspace->operations('sale_returns')->where('sale_id', $saleRecord->id)
                 ->where('refund_method', 'gift_card')->sum('total_minor');
@@ -192,7 +192,7 @@ class ReturnsController
                 }
             } elseif ($giftCardPaid > 0) {
                 $otherTenderPaid = (int) $workspace->operations('payments')->where('sale_id', $saleRecord->id)
-                    ->where('method', '<>', 'gift_card')->sum('amount_minor');
+                    ->where('method', '<>', 'gift_card')->whereIn('status', ['confirmed', 'refunded'])->sum('amount_minor');
                 $otherRefunded = (int) $workspace->operations('sale_returns')->where('sale_id', $saleRecord->id)
                     ->where('refund_method', '<>', 'gift_card')->sum('total_minor');
                 if ($total > $otherTenderPaid - $otherRefunded) {
@@ -207,7 +207,7 @@ class ReturnsController
                     throw ValidationException::withMessages(['refund_method' => 'A credit refund requires a customer account on the original sale.']);
                 }
                 $creditTenderAmount = (int) $workspace->operations('payments')->where('sale_id', $saleRecord->id)
-                    ->where('method', 'credit')->sum('amount_minor');
+                    ->where('method', 'credit')->whereIn('status', ['confirmed', 'refunded'])->sum('amount_minor');
                 $priorCreditRefunds = (int) $workspace->operations('sale_returns')->where('sale_id', $saleRecord->id)
                     ->where('refund_method', 'credit')->sum('total_minor');
                 if ($total > $creditTenderAmount - $priorCreditRefunds) {

@@ -123,7 +123,9 @@ class DirectoryController
             throw new RuntimeException('The previous product image could not be removed.');
         }
 
-        return response()->json($this->productResponse($workspace->records('products')->where('id', $id)->firstOrFail()));
+        return response()->json($this->productResponse(
+            $this->query($workspace, 'products')->where('id', $id)->firstOrFail(),
+        ));
     }
 
     public function deleteProductImage(Request $request, Workspace $workspace, int $id)
@@ -142,7 +144,9 @@ class DirectoryController
             throw new RuntimeException('The product image could not be removed from storage.');
         }
 
-        return response()->json($this->productResponse($workspace->records('products')->where('id', $id)->firstOrFail()));
+        return response()->json($this->productResponse(
+            $this->query($workspace, 'products')->where('id', $id)->firstOrFail(),
+        ));
     }
 
     public function save(Request $request, Workspace $workspace, string $resource, ?int $id = null)
@@ -242,13 +246,18 @@ class DirectoryController
             );
         }
         if ($resource === 'products') {
-            $stock = DB::table('inventory')->selectRaw('coalesce(sum(quantity - reserved_quantity), 0)::bigint')
+            $stock = DB::table('inventory')->selectRaw('coalesce(sum(quantity), 0)::bigint')
+                ->whereColumn('inventory.shop_id', 'products.shop_id')
+                ->whereColumn('inventory.product_id', 'products.id');
+            $availableStock = DB::table('inventory')->selectRaw('coalesce(sum(quantity - reserved_quantity), 0)::bigint')
                 ->whereColumn('inventory.shop_id', 'products.shop_id')
                 ->whereColumn('inventory.product_id', 'products.id');
             if ($workspace->user->branch_id !== null) {
                 $stock->where('inventory.branch_id', $workspace->user->branch_id);
+                $availableStock->where('inventory.branch_id', $workspace->user->branch_id);
             }
             $query->addSelectSub($stock, 'stock_qty');
+            $query->addSelectSub($availableStock, 'available_stock_qty');
         }
 
         return $query;
@@ -257,9 +266,14 @@ class DirectoryController
     private function productResponse(object $product): object
     {
         $product->variants = json_decode($product->variants, true, flags: JSON_THROW_ON_ERROR);
-        $product->stock_qty ??= (int) DB::table('inventory')->where('shop_id', $product->shop_id)
-            ->where('product_id', $product->id)->sum(DB::raw('quantity - reserved_quantity'));
+        if (! isset($product->stock_qty)) {
+            $inventory = DB::table('inventory')->where('shop_id', $product->shop_id)
+                ->where('product_id', $product->id);
+            $product->stock_qty = (int) (clone $inventory)->sum('quantity');
+            $product->available_stock_qty = (int) $inventory->sum(DB::raw('quantity - reserved_quantity'));
+        }
         $product->stock_qty = (int) $product->stock_qty;
+        $product->available_stock_qty = (int) $product->available_stock_qty;
         $product->image_url = $product->image_path === null ? null : Storage::disk('public')->url($product->image_path);
         unset($product->image_path);
 

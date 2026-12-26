@@ -164,7 +164,7 @@ Available shop roles: `administrator`, `branch_manager`, `store_manager`, `cashi
 Typical fields:
 
 - Branch: `name`, optional `address`.
-- Product: `name`, `sku`, optional `barcode`, `category`, legacy `variant`, `variants` (array of `{ "size", "color" }`), `unit` (`piece` or `kg`), `active`, `price_minor`, `cost_minor`, optional `tax_bps` (falls back to shop tax), `tax_inclusive`, and `low_stock_threshold`. `stock_qty` in product responses is derived from branch inventory (branch-scoped for staff).
+- Product: `name`, `sku`, optional `barcode`, `category`, legacy `variant`, `variants` (array of `{ "size", "color" }`), `unit` (`piece` or `kg`), `active`, `price_minor`, `cost_minor`, optional `tax_bps` (falls back to shop tax), `tax_inclusive`, and `low_stock_threshold`. `stock_qty` (on-hand) and `available_stock_qty` (after reservations) are derived from branch inventory; both are branch-scoped for staff.
 - Customer/supplier: `name`, optional `email`, `phone`, `address`. Shop administrators can additionally set customer `credit_limit_minor`.
 - Expense: `branch_id`, `description`, `amount_minor`, `incurred_on` (`YYYY-MM-DD`).
 - Import templates are the source of truth for exact column names. Imports are atomic: a row validation error prevents the import from committing.
