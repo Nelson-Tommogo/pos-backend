@@ -106,6 +106,17 @@ final class ApiResponseEnvelope
     {
         if (is_array($payload)
             && array_key_exists('data', $payload)
+            && array_key_exists('current_page', $payload)
+            && array_key_exists('per_page', $payload)
+            && array_key_exists('path', $payload)) {
+            $pagination = $payload;
+            unset($pagination['data']);
+
+            return [$payload['data'], ['pagination' => $pagination]];
+        }
+
+        if (is_array($payload)
+            && array_key_exists('data', $payload)
             && array_key_exists('meta', $payload)
             && array_key_exists('links', $payload)
             && is_array($payload['meta'])) {

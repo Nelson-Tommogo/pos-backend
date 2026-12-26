@@ -46,6 +46,17 @@ final class ApiResponseEnvelopeTest extends TestCase
             'links' => ['first' => '/products?page=1', 'last' => '/products?page=4'],
             'meta' => ['current_page' => 1, 'last_page' => 4, 'per_page' => 50, 'total' => 173],
         ]), $request);
+        $simplePaginator = ApiResponseEnvelope::wrap(new JsonResponse([
+            'current_page' => 1,
+            'data' => [['id' => 22]],
+            'first_page_url' => '/audit-events?page=1',
+            'from' => 1,
+            'next_page_url' => '/audit-events?page=2',
+            'path' => '/audit-events',
+            'per_page' => 50,
+            'prev_page_url' => null,
+            'to' => 1,
+        ]), Request::create('/api/v1/audit-events'));
         $noContent = ApiResponseEnvelope::wrap(new Response('', 204), Request::create('/api/v1/auth/logout'));
 
         self::assertSame([
@@ -61,6 +72,22 @@ final class ApiResponseEnvelopeTest extends TestCase
             ],
             'errors' => null,
         ], $paginator->getData(true));
+        self::assertSame([
+            'data' => [['id' => 22]],
+            'meta' => [
+                'pagination' => [
+                    'current_page' => 1,
+                    'first_page_url' => '/audit-events?page=1',
+                    'from' => 1,
+                    'next_page_url' => '/audit-events?page=2',
+                    'path' => '/audit-events',
+                    'per_page' => 50,
+                    'prev_page_url' => null,
+                    'to' => 1,
+                ],
+            ],
+            'errors' => null,
+        ], $simplePaginator->getData(true));
         self::assertSame(200, $noContent->getStatusCode());
         self::assertSame([
             'data' => null,
