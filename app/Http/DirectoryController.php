@@ -240,6 +240,15 @@ class DirectoryController
                 'price_minor', 'tax_bps', 'tax_inclusive', 'unit', 'active', 'low_stock_threshold', 'image_path',
             );
         }
+        if ($resource === 'products') {
+            $stock = DB::table('inventory')->selectRaw('coalesce(sum(quantity - reserved_quantity), 0)::bigint')
+                ->whereColumn('inventory.shop_id', 'products.shop_id')
+                ->whereColumn('inventory.product_id', 'products.id');
+            if ($workspace->user->branch_id !== null) {
+                $stock->where('inventory.branch_id', $workspace->user->branch_id);
+            }
+            $query->addSelectSub($stock, 'stock_qty');
+        }
 
         return $query;
     }
@@ -247,6 +256,8 @@ class DirectoryController
     private function productResponse(object $product): object
     {
         $product->variants = json_decode($product->variants, true, flags: JSON_THROW_ON_ERROR);
+        $product->stock_qty ??= (int) DB::table('inventory')->where('shop_id', $product->shop_id)
+            ->where('product_id', $product->id)->sum(DB::raw('quantity - reserved_quantity'));
         $product->image_url = $product->image_path === null ? null : Storage::disk('public')->url($product->image_path);
         unset($product->image_path);
 

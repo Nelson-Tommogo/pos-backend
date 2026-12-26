@@ -116,7 +116,9 @@ class SalesController
                 return response()->json($this->cartResponse($existing));
             }
 
-            $id = DB::table('sale_carts')->insertGetId([
+            $id = (int) DB::selectOne("SELECT nextval(pg_get_serial_sequence('sales', 'id')) AS id")->id;
+            DB::table('sale_carts')->insert([
+                'id' => $id,
                 'shop_id' => $workspace->shop,
                 'branch_id' => $branch,
                 'register_id' => $registerId,
