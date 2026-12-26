@@ -128,7 +128,7 @@ Login returns `{ "user": { ... }, "token": "..." }`. Tokens expire after 12 hour
 | `GET` | `/shops` | `platform_admin` | List shops. |
 | `POST` | `/shops` | `platform_admin` | `{ "shop_name": "...", "name": "...", "email": "...", "password": "..." }`; creates a shop and administrator. |
 | `POST` | `/shops/{shop}/administrators` | `platform_admin` | `{ "name": "...", "email": "...", "password": "..." }`; adds an administrator to that shop. |
-| `GET` | `/settings` | Shop user | Read shop settings and capability flags. |
+| `GET` | `/settings` | Managers/admin | Read shop settings and capability flags. |
 | `PUT` | `/settings` | Shop administrator | Update capability booleans and optional `currency`, `timezone`, or `receipt_footer_text`. Existing products prevent disabling capabilities they use. |
 | `PATCH` | `/settings` | Shop administrator | Update any supplied `name`, three-letter uppercase `currency`, `tax_bps` (0–10000), or `receipt` fields. Currency can only change before monetary records exist. |
 | `GET` | `/tax-categories` | Sales/stock roles | List active shop tax categories. |
@@ -241,7 +241,9 @@ Checkout body:
 
 Immediate checkout tender methods are `cash`, `card`, `bank_transfer`, `credit`, and `gift_card`. Use either a single `method` (optionally with `reference`) or `tenders` as an array of `{ "method", "amount_minor", "reference" }`; gift-card tenders additionally require `gift_card_code`. Tender amounts must add up to the total calculated by the API. Credit sales also need `customer_id`. M-Pesa must use the payment-intent flow below; direct unverified `mpesa` tenders are rejected. The API controls price, tax, totals, and stock deduction. If an active register exists for the branch, checkout requires that user's open `shift_id`.
 
-Cash may include `amount_tendered_minor` (or `tenders[].amount_tendered_minor`); it must be at least the amount applied, and the response records server-calculated `change_minor`. Product tax uses the product's optional `tax_bps` or the shop default. Inclusive prices extract tax from the listed price; exclusive prices add tax to the net price. Sale lines keep tax rate/inclusion snapshots for accurate returns.
+Cash may include `amount_tendered_minor` (or `tenders[].amount_tendered_minor`); it must be at least the amount applied, and the response records server-calculated `change_minor`. A product tax category supplies its rate and inclusive/exclusive mode; otherwise tax uses the product's optional `tax_bps` or the shop default. Inclusive prices extract tax from the listed price; exclusive prices add tax to the net price. Sale lines snapshot the category, rate, and inclusion mode for accurate returns.
+
+Sale items use `{ "product_id": 1, "quantity": 2 }` for counted goods. For an `is_weighed` product, send `{ "product_id": 1, "weight": 0.250 }` instead; weight is in kilograms with up to three decimals. Optional `variant_id`, `modifiers`, `batch_number`, `expiry_date`, `prescription_reference`, `table_id`, and `recipe_deduction` fields are accepted only when their shop capability is enabled. Modifiers are selection metadata only; modifier price calculation is not part of this API yet.
 
 Managers (`administrator`, `branch_manager`, or `store_manager`) may supply an optional order-level `discount_minor`. It cannot exceed the item subtotal, is applied before tax, and is included in the idempotency hash. Cashiers cannot submit discounts. A customer returned by the customer directory includes `loyalty_points`; checkout may supply `customer_id` and `loyalty_points_redeemed`. The API earns one point per 100 minor units of item subtotal after discounts (rounded down), and redeems one point for one minor unit before tax. Redemption requires sufficient customer points and cannot exceed the remaining item subtotal. Partial/full returns proportionally restore redeemed points and reverse earned points. If previously earned points have already been spent, a return can make the balance negative; points cannot be redeemed until future earnings bring it positive.
 
@@ -277,7 +279,7 @@ An accepted intent returns `202` with its id, `state`, amount, and expiry. It re
 
 Offline clients can persist drafts locally and replay them through `POST /sync/sales`. Send an array of complete checkout-shaped records with `client_uuid` in place of `idempotency_key`, plus `branch_id`, `items`, and payment fields. The UUID deduplicates retries. The server rechecks current active product prices, stock, shift, and permissions; it does not trust client totals or timestamps. Sync results include the authoritative sale and receipt number, or a conflict with validation details.
 
-Returns require `idempotency_key`, the user's open `shift_id`, `refund_method`, and `items` containing original `product_id` and `quantity`. Optional fields are `reference`, `note`, and boolean `restock`. A refund does not initiate a card or mobile-money provider transaction.
+Returns require `idempotency_key`, the user's open `shift_id`, `refund_method`, and `items` containing original `product_id` and `quantity`; return weighed goods with `weight` instead of `quantity`. Optional fields are `reference`, `note`, and boolean `restock`. `refund_requires_manager` can require manager approval for return creation. A refund does not initiate a card or mobile-money provider transaction.
 
 Manual payment or repayment body:
 

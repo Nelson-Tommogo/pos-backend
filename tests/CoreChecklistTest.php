@@ -220,7 +220,7 @@ final class CoreChecklistTest extends PostgresCase
 
     public function testShopCapabilitiesTaxCategoriesAndWeighedCheckout(): void
     {
-        [$admin] = $this->shop($this->platform(), 'shop-capabilities');
+        [$admin, , $adminEmail] = $this->shop($this->platform(), 'shop-capabilities');
         $branch = $this->branch($admin);
 
         $disabledProduct = $this->api(422, 'POST', 'products', [
@@ -268,6 +268,34 @@ final class CoreChecklistTest extends PostgresCase
         $this->assertSame(290, $sale['total_minor']);
         $this->assertSame('0.250', $sale['items'][0]['weight']);
         $this->assertSame(9.75, $this->api(200, 'GET', "inventory/$branch/{$product['id']}", token: $admin)['quantity']);
+
+        $managerUser = $this->api(201, 'POST', 'users', [
+            'name' => 'Weighted items manager',
+            'email' => 'weighted-manager@example.test',
+            'password' => self::PASSWORD,
+            'role' => 'branch_manager',
+            'branch_id' => $branch,
+        ], $admin);
+        $manager = $this->api(200, 'POST', 'auth/login', [
+            'email' => 'weighted-manager@example.test',
+            'password' => self::PASSWORD,
+        ])['token'];
+        $register = $this->api(201, 'POST', 'registers', [
+            'branch_id' => $branch,
+            'assigned_user_id' => $managerUser['id'],
+            'name' => 'Weighted items register',
+        ], $admin)['id'];
+        $shift = $this->api(201, 'POST', "registers/$register/shifts", [
+            'idempotency_key' => $this->key(),
+            'opening_cash_minor' => 1000,
+        ], $manager)['id'];
+        $refund = $this->api(201, 'POST', "sales/{$sale['id']}/refund", [
+            'idempotency_key' => $this->key(),
+            'shift_id' => $shift,
+            'refund_method' => 'cash',
+        ], $manager);
+        $this->assertSame(290, $refund['total_minor']);
+        $this->assertSame(10, $this->api(200, 'GET', "inventory/$branch/{$product['id']}", token: $admin)['quantity']);
 
         $service = $this->api(201, 'POST', 'products', [
             'name' => 'Consultation',
