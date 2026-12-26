@@ -260,6 +260,7 @@ class DirectoryController
         $product->variants = json_decode($product->variants, true, flags: JSON_THROW_ON_ERROR);
         $product->stock_qty ??= (int) DB::table('inventory')->where('shop_id', $product->shop_id)
             ->where('product_id', $product->id)->sum(DB::raw('quantity - reserved_quantity'));
+        $product->stock_qty = (int) $product->stock_qty;
         $product->image_url = $product->image_path === null ? null : Storage::disk('public')->url($product->image_path);
         unset($product->image_path);
 
