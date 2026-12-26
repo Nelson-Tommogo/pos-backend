@@ -89,7 +89,9 @@ class DirectoryController
             ->get();
 
         if (in_array($workspace->user->role, ['cashier', 'teller'], true)) {
-            $products->each(fn ($product) => unset($product->cost_minor));
+            foreach ($products as $product) {
+                unset($product->cost_minor);
+            }
         }
 
         return response()->json($products->map(fn ($product) => $this->productResponse($product)));
