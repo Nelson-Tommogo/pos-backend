@@ -18,6 +18,9 @@ class SalesController
     {
         $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
         $query = $workspace->operations('sales');
+        if (! $workspace->hasPermission('sales.read.all')) {
+            $query->where('user_id', $workspace->user->id);
+        }
         if ($id !== null) {
             $sale = $query->where('id', $id)->first();
             if ($sale !== null) {
@@ -31,7 +34,7 @@ class SalesController
             $cart = $cartQuery->firstOrFail();
             abort_unless(
                 (int) $cart->user_id === (int) $workspace->user->id
-                    || in_array($workspace->user->role, Workspace::MANAGERS, true),
+                    || $workspace->hasPermission('sales.read.all'),
                 403,
             );
 
@@ -446,7 +449,7 @@ class SalesController
         $workspace->branch((int) $record->branch_id);
         abort_unless(
             (int) $record->user_id === (int) $workspace->user->id
-                || in_array($workspace->user->role, Workspace::MANAGERS, true),
+                || $workspace->hasPermission('sales.read.all'),
             403,
         );
         unset($record->request_hash, $record->user_id);
@@ -906,6 +909,10 @@ class SalesController
         $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
         $data = $request->validate(['reprint' => 'sometimes|boolean']);
         $record = $workspace->operations('sales')->where('id', $sale)->firstOrFail();
+        abort_unless(
+            (int) $record->user_id === (int) $workspace->user->id || $workspace->hasPermission('sales.read.all'),
+            403,
+        );
         $receipt = $this->receipt($workspace, $record);
         $receipt->is_reprint = (bool) ($data['reprint'] ?? false);
 
@@ -918,7 +925,7 @@ class SalesController
         foreach (['items', 'customer', 'branding'] as $column) {
             $sale->$column = $sale->$column === null ? null : json_decode($sale->$column);
         }
-        if (! in_array($workspace->user->role, Workspace::FINANCE, true)) {
+        if (! $workspace->hasPermission('products.cost.read')) {
             foreach ($sale->items as $item) {
                 unset($item->cost_minor);
             }
@@ -1106,7 +1113,7 @@ class SalesController
         $workspace->branch((int) $cart->branch_id);
         abort_unless(
             (int) $cart->user_id === (int) $workspace->user->id
-                || in_array($workspace->user->role, Workspace::MANAGERS, true),
+                || $workspace->hasPermission('sales.read.all'),
             403,
         );
     }
@@ -1115,7 +1122,7 @@ class SalesController
     {
         $record = $workspace->operations('registers')->where('id', $register)->where('branch_id', $branch)->firstOrFail();
         abort_unless($record->active, 409, 'This register is inactive.');
-        if (in_array($workspace->user->role, ['cashier', 'teller'], true)) {
+        if (! $workspace->hasPermission('registers.manage')) {
             abort_unless((int) $record->assigned_user_id === (int) $workspace->user->id, 403);
         }
     }

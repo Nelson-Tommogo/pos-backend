@@ -166,7 +166,7 @@ class AdministrationController
 
     public function settings(Workspace $workspace)
     {
-        $workspace->authorizeRead(Workspace::MANAGERS);
+        $workspace->authorizePermission('settings.read');
         $shop = $workspace->settings();
         $shop->receipt = $this->receiptWithLogoUrl($shop->receipt);
         $shop->capabilities = $workspace->capabilities();
@@ -236,6 +236,8 @@ class AdministrationController
 
     public function receiptSettings(Workspace $workspace)
     {
+        $workspace->authorizePermission('settings.read');
+
         return response()->json($this->receiptWithLogoUrl($workspace->settings()->receipt));
     }
 

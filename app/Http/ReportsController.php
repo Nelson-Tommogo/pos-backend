@@ -53,7 +53,7 @@ class ReportsController
     public function shift(Request $request, RegisterController $registers, int $shift)
     {
         $workspace = new Workspace($request);
-        $workspace->authorizeRead(Workspace::MANAGERS);
+        $workspace->authorizePermission('reports.read');
 
         return $registers->report($workspace, $shift);
     }

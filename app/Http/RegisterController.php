@@ -13,8 +13,7 @@ class RegisterController
         $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
 
         $registers = $workspace->operations('registers');
-        if ($workspace->user->role !== 'platform_admin'
-            && ! in_array($workspace->user->role, ['administrator', 'branch_manager', 'store_manager'], true)) {
+        if (! $workspace->hasPermission('registers.manage')) {
             $registers->where('assigned_user_id', $workspace->user->id);
         }
 
@@ -32,7 +31,7 @@ class RegisterController
 
     public function create(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(['administrator', 'branch_manager', 'store_manager']);
+        $workspace->authorizePermission('registers.manage');
         $data = $request->validate([
             'branch_id' => 'required|integer',
             'assigned_user_id' => ['required', 'integer', $workspace->exists('users')],
@@ -40,7 +39,7 @@ class RegisterController
         ]);
         $branch = $workspace->branch($data['branch_id']);
         $assignedUser = $workspace->records('users')->where('id', $data['assigned_user_id'])->firstOrFail();
-        if ((int) $assignedUser->branch_id !== $branch || ! in_array($assignedUser->role, Workspace::SALES, true)) {
+        if ((int) $assignedUser->branch_id !== $branch || ! $workspace->userHasAnyRole($assignedUser, Workspace::SALES)) {
             throw ValidationException::withMessages([
                 'assigned_user_id' => 'Assign a sales-role user from the register branch.',
             ]);
@@ -58,7 +57,7 @@ class RegisterController
 
     public function update(Request $request, Workspace $workspace, int $register)
     {
-        $workspace->authorize(['administrator', 'branch_manager', 'store_manager']);
+        $workspace->authorizePermission('registers.manage');
         $data = $request->validate([
             'assigned_user_id' => ['sometimes', 'required', 'integer', $workspace->exists('users')],
             'name' => 'sometimes|required|string|max:120',
@@ -70,7 +69,7 @@ class RegisterController
             $current = (clone $query)->lockForUpdate()->firstOrFail();
             if (isset($data['assigned_user_id'])) {
                 $assignedUser = $workspace->records('users')->where('id', $data['assigned_user_id'])->firstOrFail();
-                if ((int) $assignedUser->branch_id !== (int) $current->branch_id || ! in_array($assignedUser->role, Workspace::SALES, true)) {
+                if ((int) $assignedUser->branch_id !== (int) $current->branch_id || ! $workspace->userHasAnyRole($assignedUser, Workspace::SALES)) {
                     throw ValidationException::withMessages([
                         'assigned_user_id' => 'Assign a sales-role user from the register branch.',
                     ]);
@@ -325,7 +324,7 @@ class RegisterController
 
     private function authorizeShiftReadAccess(Workspace $workspace, object $shift): void
     {
-        if ($workspace->user->role === 'platform_admin') {
+        if ($workspace->isPlatformAdmin()) {
             return;
         }
 
@@ -334,7 +333,7 @@ class RegisterController
         }
         $register = $workspace->records('registers')->where('id', $shift->register_id)->firstOrFail();
         if ((int) $register->assigned_user_id !== (int) $workspace->user->id) {
-            $workspace->authorize(['branch_manager', 'store_manager']);
+            $workspace->authorizePermission('registers.manage');
         }
     }
 }

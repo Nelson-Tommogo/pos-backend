@@ -58,6 +58,11 @@ class Workspace
             'expenses' => self::FINANCE,
             default => [],
         };
+        if ($resource === 'branches') {
+            $this->authorizePermission('registers.read');
+
+            return;
+        }
         $this->authorizeRead($roles);
     }
 

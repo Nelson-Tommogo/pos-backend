@@ -50,12 +50,17 @@ CROSS JOIN (VALUES
     ('stock_clerk', 'Stock clerk', 'branch',
      '["products.read","products.cost.read","inventory.read","inventory.manage","purchases.manage","suppliers.read"]')
 ) AS role(role_key, name, scope, permissions);
+
+ALTER TABLE users ADD CONSTRAINT users_role_fk
+    FOREIGN KEY (shop_id, role) REFERENCES roles (shop_id, role_key)
+    ON UPDATE RESTRICT ON DELETE RESTRICT;
 SQL);
     }
 
     public function down(): void
     {
         DB::unprepared(<<<'SQL'
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_fk;
 DROP TABLE roles;
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_platform_role_scope_check;
 ALTER TABLE users ADD CONSTRAINT users_role_check

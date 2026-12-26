@@ -12,7 +12,9 @@ class AuditController
     public function index(Request $request)
     {
         $actor = $request->user();
-        abort_unless(in_array($actor->role, ['administrator', 'platform_admin'], true), 403);
+        if ($actor->role !== 'platform_admin') {
+            (new Workspace($request))->authorizePermission('audit.read');
+        }
         $data = $request->validate([
             'from' => 'sometimes|required|date_format:Y-m-d',
             'to' => 'sometimes|required|date_format:Y-m-d',

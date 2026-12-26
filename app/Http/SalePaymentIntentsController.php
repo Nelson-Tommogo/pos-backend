@@ -58,7 +58,7 @@ class SalePaymentIntentsController
         $intent = $workspace->operations('payment_intents')->where('id', $attempt)->firstOrFail();
         abort_unless(
             (int) $intent->user_id === (int) $workspace->user->id
-                || in_array($workspace->user->role, ['administrator', 'platform_admin'], true),
+                || $workspace->hasPermission('shop.admin'),
             403,
         );
         unset($intent->request_hash, $intent->idempotency_key, $intent->phone, $intent->checkout, $intent->merchant_request_id);
@@ -69,10 +69,10 @@ class SalePaymentIntentsController
     public function reconcile(Workspace $workspace, SalePaymentIntents $payments, int $attempt)
     {
         $workspace->authorize(Workspace::SALES);
-        abort_if($workspace->user->role === 'platform_admin', 403);
+        abort_if($workspace->isPlatformAdmin(), 403);
         $intent = $workspace->operations('payment_intents')->where('id', $attempt)->firstOrFail();
         abort_unless(
-            (int) $intent->user_id === (int) $workspace->user->id || $workspace->user->role === 'administrator',
+            (int) $intent->user_id === (int) $workspace->user->id || $workspace->hasPermission('shop.admin'),
             403,
         );
 
