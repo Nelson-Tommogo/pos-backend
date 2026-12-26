@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Http\RoleCatalog;
 use Illuminate\Support\Facades\DB;
 
 final class CoreChecklistTest extends PostgresCase
@@ -322,6 +323,17 @@ final class CoreChecklistTest extends PostgresCase
         $branch = $this->branch($admin);
         [, $otherShopId] = $this->shop($platform, 'other-role-shop');
         [$cashierToken] = $this->cashier($admin, $branch);
+        foreach (RoleCatalog::systemRoles() as $roleKey => $definition) {
+            $storedPermissions = json_decode(
+                DB::table('roles')->where('shop_id', $shopId)->where('role_key', $roleKey)->value('permissions'),
+                true,
+                flags: JSON_THROW_ON_ERROR,
+            );
+            $expectedPermissions = $definition['permissions'];
+            sort($storedPermissions);
+            sort($expectedPermissions);
+            $this->assertSame($expectedPermissions, $storedPermissions, "Seeded permissions differ for {$roleKey}.");
+        }
 
         $role = $this->api(201, 'POST', 'roles', [
             'name' => 'Sales associate',
@@ -345,6 +357,26 @@ final class CoreChecklistTest extends PostgresCase
             'scope' => 'branch',
             'permissions' => ['sales.read'],
         ], $cashierToken);
+
+        $reportRole = $this->api(201, 'POST', 'roles', [
+            'name' => 'Report reader',
+            'scope' => 'branch',
+            'permissions' => ['reports.read'],
+        ], $admin);
+        $reportUser = $this->api(201, 'POST', 'users', [
+            'name' => 'Report reader',
+            'email' => 'report-reader@example.test',
+            'password' => self::PASSWORD,
+            'role' => $reportRole['role_key'],
+            'branch_id' => $branch,
+        ], $admin);
+        $reportToken = $this->api(200, 'POST', 'auth/login', [
+            'email' => $reportUser['email'],
+            'password' => self::PASSWORD,
+        ])['token'];
+        $this->api(200, 'GET', 'reports/sales/today', token: $reportToken);
+        $this->api(403, 'GET', 'payments', token: $reportToken);
+        $this->api(403, 'GET', 'sales', token: $reportToken);
 
         $platformRole = $this->api(201, 'POST', 'roles', [
             'shop_id' => $otherShopId,

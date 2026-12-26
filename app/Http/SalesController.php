@@ -16,7 +16,7 @@ class SalesController
 
     public function index(Request $request, Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorizeAnyPermission(['sales.read', 'payments.read']);
+        $workspace->authorizeAnyPermission(['sales.read', 'payments.read', 'receipts.read']);
         $query = $workspace->operations('sales');
         if (! $workspace->hasPermission('sales.read.all')) {
             $query->where('user_id', $workspace->user->id);
@@ -906,7 +906,7 @@ class SalesController
 
     public function receiptEndpoint(Request $request, Workspace $workspace, int $sale)
     {
-        $workspace->authorizeAnyPermission(['sales.read', 'payments.read']);
+        $workspace->authorizeAnyPermission(['sales.read', 'payments.read', 'receipts.read']);
         $data = $request->validate(['reprint' => 'sometimes|boolean']);
         $record = $workspace->operations('sales')->where('id', $sale)->firstOrFail();
         abort_unless(
