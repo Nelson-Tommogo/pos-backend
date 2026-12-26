@@ -318,11 +318,6 @@ class DirectoryController
         }
         $product->stock_qty = $this->quantityResponse($product->stock_qty);
         $product->available_stock_qty = $this->quantityResponse($product->available_stock_qty);
-        $product->tax_category = $product->tax_category_id === null
-            ? null
-            : DB::table('tax_categories')->where('shop_id', $product->shop_id)
-                ->where('id', $product->tax_category_id)
-                ->first(['id', 'name', 'rate_bps', 'pricing_mode']);
         $product->image_url = $product->image_path === null ? null : Storage::disk('public')->url($product->image_path);
         unset($product->image_path);
 

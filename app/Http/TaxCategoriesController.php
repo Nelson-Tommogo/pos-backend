@@ -13,9 +13,8 @@ class TaxCategoriesController
         $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::STOCK]));
 
         return $workspace->records('tax_categories')
-            ->where('active', true)
             ->orderBy('name')
-            ->get(['id', 'name', 'rate_bps', 'pricing_mode', 'active']);
+            ->get(['id', 'name', 'rate_bps', 'pricing_mode']);
     }
 
     public function store(Request $request, Workspace $workspace)
@@ -28,7 +27,6 @@ class TaxCategoriesController
             ],
             'rate_bps' => 'required|integer|between:0,10000',
             'pricing_mode' => ['required', Rule::in(['inclusive', 'exclusive'])],
-            'active' => 'sometimes|boolean',
         ]);
         $id = $workspace->records('tax_categories')->insertGetId($data + ['shop_id' => $workspace->shop]);
         $request->attributes->set('audit_subject_id', $id);

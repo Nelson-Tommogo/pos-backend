@@ -33,7 +33,6 @@ CREATE TABLE tax_categories (
     name varchar(120) NOT NULL,
     rate_bps integer NOT NULL CHECK (rate_bps BETWEEN 0 AND 10000),
     pricing_mode varchar(12) NOT NULL CHECK (pricing_mode IN ('inclusive', 'exclusive')),
-    active boolean NOT NULL DEFAULT true,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (shop_id, id),
