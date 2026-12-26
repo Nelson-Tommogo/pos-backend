@@ -110,9 +110,68 @@ Keep the returned token in the frontend's authenticated-session state and attach
 - Use JSON for normal reads and writes. Uploads use `multipart/form-data`.
 - Money values use integer minor currency units: KES 125.50 is `12550`. The shop currency defaults to KES.
 - IDs in route paths are numeric. `{id}`, `{shop}`, `{branch}`, `{product}`, `{register}`, `{sale}`, `{shift}`, `{customer}`, `{invoice}`, and `{attempt}` are returned by earlier requests.
-- Most collection endpoints return Laravel pagination with `data`, `current_page`, `last_page`, and `total`. Request another page with `?page=2`. Audit events use simple pagination with `data`, `next_page_url`, and `prev_page_url`.
-- Successful create endpoints usually return `201`; validation failures return `422` with `message` and field-specific `errors`.
-- Common errors: `401` missing/invalid token, `403` role or branch not permitted, `404` record not found in your scope, `409` duplicate/conflicting operation, `429` rate limit.
+- Every JSON response under `/api/v1` uses the same top-level structure:
+
+  ```json
+  {
+    "data": {},
+    "meta": { "pagination": null },
+    "errors": null
+  }
+  ```
+
+- On success, use `data` for the endpoint payload, `meta.pagination` for page
+  information (or `null` for non-paginated responses), and `errors: null`.
+- Paginated endpoints put the current page's records directly in `data` and
+  page counts/links in `meta.pagination`. Request a different page with
+  `?page=2`.
+- On failure, `data` and `meta` are `null`; `errors` contains a stable `code`,
+  human-readable `message`, and optional field-level `details`.
+- Successful create endpoints retain their `201` status. Empty success
+  responses such as logout and delete now return `200` with `"data": null`.
+- Provider-specific M-Pesa callbacks are intentionally not wrapped because
+  they require the provider's callback response contract. CSV downloads and
+  other non-JSON file responses are also unchanged.
+- Common HTTP errors: `401` missing/invalid token, `403` permission or branch
+  scope denied, `404` record not found in your scope, `409` conflicting
+  operation, `422` invalid fields/request, and `429` rate limit.
+
+Paginated success example:
+
+```json
+{
+  "data": [{ "id": 42, "name": "Tea" }],
+  "meta": {
+    "pagination": {
+      "current_page": 1,
+      "last_page": 3,
+      "per_page": 50,
+      "total": 127,
+      "links": {
+        "first": "https://pos.example/api/v1/products?page=1",
+        "last": "https://pos.example/api/v1/products?page=3",
+        "prev": null,
+        "next": "https://pos.example/api/v1/products?page=2"
+      }
+    }
+  },
+  "errors": null
+}
+```
+
+Validation error example (`422`):
+
+```json
+{
+  "data": null,
+  "meta": null,
+  "errors": {
+    "code": "validation_error",
+    "message": "The given data was invalid.",
+    "details": { "email": ["The email field is required."] }
+  }
+}
+```
 - Mutating operations with `idempotency_key` require a UUID. Retry an operation with the same key and same request body after a network failure; do not reuse that key for a different operation.
 
 ## Authentication

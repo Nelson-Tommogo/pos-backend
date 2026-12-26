@@ -28,6 +28,7 @@ final class ApiResponseEnvelopeTest extends TestCase
             'data' => null,
             'meta' => null,
             'errors' => [
+                'status' => 422,
                 'code' => 'validation_error',
                 'message' => 'The given data was invalid.',
                 'details' => ['name' => ['The name field is required.']],

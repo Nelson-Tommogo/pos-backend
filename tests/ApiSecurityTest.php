@@ -214,7 +214,7 @@ final class ApiSecurityTest extends PostgresCase
         $missing = $this->api(422, 'POST', 'auth/login', ['email' => 'unknown@example.test', 'password' => self::PASSWORD]);
         $this->assertSame($bad, $missing);
         $newToken = $this->api(200, 'POST', 'auth/login', ['email' => $email, 'password' => $newPassword])['token'];
-        $this->api(204, 'POST', 'auth/logout', token: $newToken);
+        $this->api(200, 'POST', 'auth/logout', token: $newToken);
         $this->api(401, 'GET', 'me', token: $newToken);
     }
 

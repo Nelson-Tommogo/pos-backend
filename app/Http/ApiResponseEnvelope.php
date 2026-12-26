@@ -39,6 +39,7 @@ final class ApiResponseEnvelope
             [$data, $meta] = self::successPayload($payload);
         } else {
             $errors = [
+                'status' => $status,
                 'code' => self::errorCode($status),
                 'message' => is_array($payload) && is_string($payload['message'] ?? null)
                     ? $payload['message']
