@@ -118,6 +118,9 @@ class RegisterController
             if ($workspace->records('register_shifts')->where('register_id', $register)->whereNull('closed_at')->exists()) {
                 abort(409, 'This register already has an open shift.');
             }
+            if ($workspace->records('register_shifts')->where('user_id', $workspace->user->id)->whereNull('closed_at')->exists()) {
+                abort(409, 'This cashier already has an open shift.');
+            }
 
             $shift = DB::table('register_shifts')->insertGetId([
                 'shop_id' => $workspace->shop,
@@ -144,6 +147,40 @@ class RegisterController
         $this->authorizeShiftReadAccess($workspace, $record);
 
         return response()->json($this->details($workspace, $record));
+    }
+
+    public function current(Workspace $workspace)
+    {
+        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
+        $record = $workspace->records('register_shifts')->where('user_id', $workspace->user->id)
+            ->whereNull('closed_at')->first();
+
+        return response()->json(['shift' => $record === null ? null : $this->details($workspace, $record)]);
+    }
+
+    public function report(Workspace $workspace, int $shift)
+    {
+        $workspace->authorizeRead(Workspace::MANAGERS);
+        $record = $workspace->operations('register_shifts')->where('id', $shift)->firstOrFail();
+        $sales = $workspace->operations('sales')->where('shift_id', $shift);
+        $payments = $workspace->operations('payments')->where('shift_id', $shift)->where('status', 'confirmed');
+        $returns = $workspace->operations('sale_returns')->where('shift_id', $shift);
+        $cashMovements = DB::table('shift_cash_movements')->where('shop_id', $workspace->shop)->where('shift_id', $shift);
+        $expected = ShiftCashBalance::expected($workspace, $record);
+        $report = $this->details($workspace, $record);
+        $report->expected_cash_minor = $expected;
+        $report->sales_summary = [
+            'order_count' => (int) (clone $sales)->count(),
+            'total_minor' => (int) (clone $sales)->sum('total_minor'),
+        ];
+        $report->payment_breakdown = $payments->selectRaw('method, sum(amount_minor)::bigint AS total_minor')
+            ->groupBy('method')->orderBy('method')->get();
+        $report->cash_in_minor = (int) (clone $cashMovements)->where('direction', 'in')->sum('amount_minor');
+        $report->cash_out_minor = (int) (clone $cashMovements)->where('direction', 'out')->sum('amount_minor');
+        $report->cash_sales_minor = (int) (clone $payments)->where('method', 'cash')->where('kind', 'sale')->sum('amount_minor');
+        $report->cash_refunds_minor = (int) (clone $returns)->where('refund_method', 'cash')->sum('total_minor');
+
+        return response()->json($report);
     }
 
     public function movements(Request $request, Workspace $workspace, int $shift)

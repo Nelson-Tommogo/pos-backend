@@ -24,7 +24,11 @@ class InventoryController
             }
         }
         if ($data['low_stock'] ?? false) {
-            $query->whereRaw('(quantity - reserved_quantity) <= reorder_level');
+            $query->whereRaw(
+                '(quantity - reserved_quantity) <= GREATEST(reorder_level, ('
+                .'SELECT low_stock_threshold FROM products '
+                .'WHERE products.shop_id = inventory.shop_id AND products.id = inventory.product_id))',
+            );
         }
 
         return $query->select('inventory.*')
@@ -42,8 +46,11 @@ class InventoryController
         DB::transaction(function () use ($workspace, $branch, $product, $key, $data): void {
             DB::table('inventory')->insertOrIgnore($key);
             $inventory = DB::table('inventory')->where($key)->lockForUpdate()->first();
+            $productThreshold = (int) $workspace->records('products')->where('id', $product)->value('low_stock_threshold');
+            $previousThreshold = max((int) $inventory->reorder_level, $productThreshold);
+            $nextThreshold = max((int) $data['reorder_level'], $productThreshold);
             DB::table('inventory')->where($key)->update($data);
-            if ($inventory->quantity > $inventory->reorder_level && $inventory->quantity <= $data['reorder_level']) {
+            if ($inventory->quantity > $previousThreshold && $inventory->quantity <= $nextThreshold) {
                 SendPosEmail::stockAlert($workspace->shop, $branch, $product);
             }
         });
@@ -130,6 +137,8 @@ class InventoryController
         $query = DB::table('inventory')->where($key);
         $inventory = (clone $query)->lockForUpdate()->first();
         $quantity = $inventory->quantity + $delta;
+        $productThreshold = (int) $workspace->records('products')->where('id', $product)->value('low_stock_threshold');
+        $threshold = max((int) $inventory->reorder_level, $productThreshold);
         if ($delta < 0 && -$delta > $inventory->quantity - $inventory->reserved_quantity) {
             throw ValidationException::withMessages(['quantity' => "Insufficient available stock for product $product."]);
         }
@@ -137,7 +146,7 @@ class InventoryController
             throw ValidationException::withMessages(['quantity' => "Stock for product $product would be outside the supported range."]);
         }
         $query->update(['quantity' => $quantity]);
-        if ($inventory->quantity > $inventory->reorder_level && $quantity <= $inventory->reorder_level) {
+        if ($inventory->quantity > $threshold && $quantity <= $threshold) {
             SendPosEmail::stockAlert($workspace->shop, $branch, $product);
         }
 

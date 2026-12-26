@@ -15,7 +15,7 @@ class DirectoryController
 {
     private const WRITE_ROLES = [
         'branches' => ['administrator'],
-        'products' => Workspace::STOCK,
+        'products' => ['administrator'],
         'suppliers' => Workspace::STOCK,
         'customers' => Workspace::SALES,
         'expenses' => Workspace::FINANCE,
