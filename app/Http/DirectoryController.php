@@ -210,7 +210,7 @@ class DirectoryController
             'variants.*' => 'required|array:size,color',
             'variants.*.size' => 'nullable|string|max:64',
             'variants.*.color' => 'nullable|string|max:64',
-            'unit' => "$required|in:piece,kg",
+            'unit' => 'sometimes|in:piece,kg',
             'tax_bps' => 'nullable|integer|between:0,10000',
             'tax_inclusive' => 'sometimes|boolean',
             'active' => 'sometimes|boolean',

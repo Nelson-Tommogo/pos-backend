@@ -92,6 +92,17 @@ Route::prefix('v1')->group(function (): void {
         Route::post('sales/payment-intents/{attempt}/reconcile', [SalePaymentIntentsController::class, 'reconcile'])
             ->middleware('throttle:15,1,pos-mpesa-reconcile:');
         Route::post('sales/checkout', [SalesController::class, 'checkout'])->middleware(AuditMutation::class.':sale.checkout,sale');
+        Route::get('products/lookup', [DirectoryController::class, 'lookup']);
+        Route::get('products/search', [DirectoryController::class, 'search']);
+        Route::post('products', [DirectoryController::class, 'save'])->middleware(AuditMutation::class.':product.create,product');
+        Route::put('products/{id}', [DirectoryController::class, 'save'])->middleware(AuditMutation::class.':product.update,product');
+        Route::post('sales', [SalesController::class, 'createCart'])->middleware(AuditMutation::class.':sale.cart.create,sale_cart');
+        Route::patch('sales/{sale}', [SalesController::class, 'updateCart'])->middleware(AuditMutation::class.':sale.cart.update,sale_cart');
+        Route::post('sales/{sale}/discount', [SalesController::class, 'discountCart'])->middleware(AuditMutation::class.':sale.discount,sale_cart');
+        Route::post('sales/{sale}/override-price', [SalesController::class, 'overrideCartPrice'])->middleware(AuditMutation::class.':sale.price_override,sale_cart');
+        Route::post('sales/{sale}/complete', [SalesController::class, 'completeCart'])->middleware(AuditMutation::class.':sale.complete,sale');
+        Route::post('sync/sales', [SalesController::class, 'sync'])->middleware(AuditMutation::class.':sale.sync,sale');
+        Route::get('sales/{sale}/receipt', [SalesController::class, 'receiptEndpoint']);
         Route::get('sales/{sale}/returns', [ReturnsController::class, 'index']);
         Route::post('sales/{sale}/returns', [ReturnsController::class, 'create'])->middleware(AuditMutation::class.':sale.return,sale_return');
         Route::get('sales/{id?}', [SalesController::class, 'index']);
