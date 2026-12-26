@@ -326,6 +326,28 @@ class SalesController
         ]);
         $results = [];
         foreach ($data['sales'] as $offlineSale) {
+            $syncHash = hash('sha256', json_encode($offlineSale, JSON_THROW_ON_ERROR));
+            $saved = $workspace->records('offline_sale_syncs')->where('client_uuid', $offlineSale['client_uuid'])->first();
+            if ($saved !== null && ((int) $saved->user_id !== (int) $workspace->user->id
+                || ! hash_equals($saved->request_hash, $syncHash))) {
+                $results[] = [
+                    'client_uuid' => $offlineSale['client_uuid'],
+                    'sync_status' => 'conflict',
+                    'message' => 'The client UUID is already assigned to a different sync request.',
+                ];
+
+                continue;
+            }
+            if ($saved !== null && $saved->sync_status === 'synced') {
+                $results[] = [
+                    'client_uuid' => $offlineSale['client_uuid'],
+                    'sync_status' => 'synced',
+                    'sale' => json_decode($saved->response, true, flags: JSON_THROW_ON_ERROR),
+                ];
+
+                continue;
+            }
+
             $payload = $offlineSale;
             $payload['idempotency_key'] = $offlineSale['client_uuid'];
             unset($payload['client_uuid']);
@@ -338,21 +360,43 @@ class SalesController
                     $inventory,
                     $payments,
                 );
+                $sale = $response->getData(true);
+                $persisted = $this->persistSyncStatus(
+                    $workspace,
+                    $offlineSale,
+                    $syncHash,
+                    'synced',
+                    $sale,
+                    null,
+                );
+                if (! $persisted) {
+                    $results[] = [
+                        'client_uuid' => $offlineSale['client_uuid'],
+                        'sync_status' => 'conflict',
+                        'message' => 'The client UUID is already assigned to a different sync request.',
+                    ];
+
+                    continue;
+                }
                 $results[] = [
                     'client_uuid' => $offlineSale['client_uuid'],
                     'sync_status' => 'synced',
-                    'sale' => $response->getData(true),
+                    'sale' => $sale,
                 ];
             } catch (ValidationException $exception) {
+                $errors = ['fields' => $exception->errors()];
+                $this->persistSyncStatus($workspace, $offlineSale, $syncHash, 'conflict', null, $errors);
                 $results[] = [
                     'client_uuid' => $offlineSale['client_uuid'],
                     'sync_status' => 'conflict',
-                    'errors' => $exception->errors(),
+                    'errors' => $errors['fields'],
                 ];
             } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
                 if (! in_array($exception->getStatusCode(), [404, 409, 422], true)) {
                     throw $exception;
                 }
+                $errors = ['message' => $exception->getMessage(), 'status' => $exception->getStatusCode()];
+                $this->persistSyncStatus($workspace, $offlineSale, $syncHash, 'conflict', null, $errors);
                 $results[] = [
                     'client_uuid' => $offlineSale['client_uuid'],
                     'sync_status' => 'conflict',
@@ -362,6 +406,22 @@ class SalesController
         }
 
         return response()->json(['sales' => $results]);
+    }
+
+    public function syncStatus(Workspace $workspace, string $clientUuid)
+    {
+        $workspace->authorize(Workspace::SALES);
+        $record = $workspace->records('offline_sale_syncs')->where('client_uuid', $clientUuid)->firstOrFail();
+        abort_unless(
+            (int) $record->user_id === (int) $workspace->user->id
+                || in_array($workspace->user->role, Workspace::MANAGERS, true),
+            403,
+        );
+        unset($record->request_hash, $record->user_id);
+        $record->response = $record->response === null ? null : json_decode($record->response, true, flags: JSON_THROW_ON_ERROR);
+        $record->errors = $record->errors === null ? null : json_decode($record->errors, true, flags: JSON_THROW_ON_ERROR);
+
+        return response()->json($record);
     }
 
     public function checkout(
@@ -750,6 +810,45 @@ class SalesController
         $cart->approved_prices = json_decode($cart->approved_prices, true, flags: JSON_THROW_ON_ERROR);
 
         return $cart;
+    }
+
+    private function persistSyncStatus(
+        Workspace $workspace,
+        array $offlineSale,
+        string $requestHash,
+        string $status,
+        ?array $response,
+        ?array $errors,
+    ): bool {
+        return DB::transaction(function () use ($workspace, $offlineSale, $requestHash, $status, $response, $errors): bool {
+            DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
+            $query = $workspace->records('offline_sale_syncs')->where('client_uuid', $offlineSale['client_uuid']);
+            $current = (clone $query)->lockForUpdate()->first();
+            if ($current !== null && ((int) $current->user_id !== (int) $workspace->user->id
+                || ! hash_equals($current->request_hash, $requestHash))) {
+                return false;
+            }
+            $values = [
+                'branch_id' => (int) $offlineSale['branch_id'],
+                'request_hash' => $requestHash,
+                'sync_status' => $status,
+                'sale_id' => $response['id'] ?? null,
+                'response' => $response === null ? null : json_encode($response, JSON_THROW_ON_ERROR),
+                'errors' => $errors === null ? null : json_encode($errors, JSON_THROW_ON_ERROR),
+                'updated_at' => now(),
+            ];
+            if ($current === null) {
+                $query->insert($values + [
+                    'shop_id' => $workspace->shop,
+                    'client_uuid' => $offlineSale['client_uuid'],
+                    'user_id' => $workspace->user->id,
+                ]);
+            } else {
+                $query->update($values);
+            }
+
+            return true;
+        }, 3);
     }
 
     private function normalizeItems(array $items): array

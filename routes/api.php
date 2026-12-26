@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Route;
 foreach (['id', 'shop', 'customer', 'invoice', 'attempt', 'branch', 'product', 'register', 'sale', 'shift', 'gift_card', 'paymentId'] as $parameter) {
     Route::pattern($parameter, '[0-9]{1,18}');
 }
+Route::pattern('clientUuid', '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}');
 
 Route::prefix('v1')->group(function (): void {
     Route::post('billing/mpesa/callback', [SubscriptionController::class, 'callback'])
@@ -104,6 +105,7 @@ Route::prefix('v1')->group(function (): void {
         Route::post('sales/{sale}/discount', [SalesController::class, 'discountCart'])->middleware(AuditMutation::class.':sale.discount,sale_cart');
         Route::post('sales/{sale}/override-price', [SalesController::class, 'overrideCartPrice'])->middleware(AuditMutation::class.':sale.price_override,sale_cart');
         Route::post('sales/{sale}/complete', [SalesController::class, 'completeCart'])->middleware(AuditMutation::class.':sale.complete,sale');
+        Route::get('sync/sales/{clientUuid}', [SalesController::class, 'syncStatus']);
         Route::post('sync/sales', [SalesController::class, 'sync'])->middleware(AuditMutation::class.':sale.sync,sale');
         Route::get('sales/{sale}/receipt', [SalesController::class, 'receiptEndpoint']);
         Route::post('sales/{sale}/payments', [PaymentsController::class, 'createForSale'])->middleware(AuditMutation::class.':sale.payment.create,payment');

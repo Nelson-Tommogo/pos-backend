@@ -127,6 +127,30 @@ CREATE TABLE sale_payment_refund_requests (
     FOREIGN KEY (shop_id, user_id) REFERENCES users (shop_id, id)
 );
 
+CREATE TABLE offline_sale_syncs (
+    id bigserial PRIMARY KEY,
+    shop_id bigint NOT NULL REFERENCES shops,
+    client_uuid uuid NOT NULL,
+    user_id bigint NOT NULL,
+    branch_id bigint NOT NULL,
+    request_hash char(64) NOT NULL,
+    sync_status varchar(12) NOT NULL CHECK (sync_status IN ('synced', 'conflict')),
+    sale_id bigint,
+    response jsonb,
+    errors jsonb,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (shop_id, client_uuid),
+    FOREIGN KEY (shop_id, user_id) REFERENCES users (shop_id, id),
+    FOREIGN KEY (shop_id, sale_id) REFERENCES sales (shop_id, id),
+    CHECK (
+        (sync_status = 'synced' AND sale_id IS NOT NULL AND response IS NOT NULL AND errors IS NULL)
+        OR
+        (sync_status = 'conflict' AND sale_id IS NULL AND response IS NULL AND errors IS NOT NULL)
+    )
+);
+CREATE INDEX offline_sale_syncs_user_idx ON offline_sale_syncs (shop_id, user_id, updated_at);
+
 UPDATE sales AS sale
 SET receipt_number = numbered.receipt_number
 FROM (
@@ -152,6 +176,7 @@ SQL);
         DB::unprepared(<<<'SQL'
 DROP TABLE sale_payment_requests;
 DROP TABLE sale_payment_refund_requests;
+DROP TABLE offline_sale_syncs;
 ALTER TABLE sale_returns DROP CONSTRAINT sale_returns_payment_fk, DROP COLUMN payment_id;
 ALTER TABLE payments DROP CONSTRAINT payments_shop_id_unique, DROP CONSTRAINT payments_tendered_amount_check,
     DROP COLUMN refunded_minor, DROP COLUMN confirmed_at, DROP COLUMN change_minor, DROP COLUMN amount_tendered_minor,
