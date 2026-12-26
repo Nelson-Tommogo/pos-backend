@@ -315,7 +315,7 @@ class SalePaymentIntents
         }
         $products = DB::table('products')->where('shop_id', $intent->shop_id)
             ->whereIn('id', array_column($checkout['items'], 'product_id'))->get()->keyBy('id');
-        $quoteRequest = Request::create('/api/v1/sales/checkout', 'POST');
+        $quoteRequest = Request::create('/api/v1/sales/checkout', 'POST', ['shop_id' => (int) $intent->shop_id]);
         $quoteUser = User::query()->findOrFail($intent->user_id);
         $quoteRequest->setUserResolver(fn () => $quoteUser);
         $shopWorkspace = new Workspace($quoteRequest);
