@@ -220,7 +220,7 @@ final class CoreChecklistTest extends PostgresCase
 
     public function testShopCapabilitiesTaxCategoriesAndWeighedCheckout(): void
     {
-        [$admin, , $adminEmail] = $this->shop($this->platform(), 'shop-capabilities');
+        [$admin] = $this->shop($this->platform(), 'shop-capabilities');
         $branch = $this->branch($admin);
 
         $disabledProduct = $this->api(422, 'POST', 'products', [
@@ -307,9 +307,10 @@ final class CoreChecklistTest extends PostgresCase
         $serviceSale = $this->api(201, 'POST', 'sales/checkout', [
             'idempotency_key' => $this->key(),
             'branch_id' => $branch,
+            'shift_id' => $shift,
             'items' => [['product_id' => $service['id'], 'quantity' => 1]],
             'method' => 'cash',
-        ], $admin);
+        ], $manager);
         $this->assertSame(500, $serviceSale['total_minor']);
         $this->assertSame(0, DB::table('inventory')->where('product_id', $service['id'])->count());
     }

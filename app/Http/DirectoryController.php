@@ -158,8 +158,11 @@ class DirectoryController
             ? $this->productData($workspace, $request->all(), $id)
             : $request->validate($this->rules($workspace, $resource, $id));
 
-        return DB::transaction(function () use ($workspace, $resource, $query, $current, $id, $data) {
+        return DB::transaction(function () use ($request, $workspace, $resource, $query, $current, $id, $data) {
             DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->first();
+            if ($resource === 'products') {
+                $data = $this->productData($workspace, $request->all(), $id);
+            }
 
             if ($resource === 'expenses' && isset($data['branch_id'])) {
                 $workspace->branch($data['branch_id']);
