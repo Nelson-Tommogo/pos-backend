@@ -719,6 +719,17 @@ class SalesController
         return $response->getData(true);
     }
 
+    public function receiptEndpoint(Request $request, Workspace $workspace, int $sale)
+    {
+        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
+        $data = $request->validate(['reprint' => 'sometimes|boolean']);
+        $record = $workspace->operations('sales')->where('id', $sale)->firstOrFail();
+        $receipt = $this->receipt($workspace, $record);
+        $receipt->is_reprint = (bool) ($data['reprint'] ?? false);
+
+        return response()->json($receipt);
+    }
+
     private function receipt(Workspace $workspace, object $sale): object
     {
         unset($sale->request_hash, $sale->idempotency_key);
@@ -733,6 +744,72 @@ class SalesController
         $sale->payments = $workspace->operations('payments')->where('sale_id', $sale->id)->orderBy('id')->get();
 
         return $sale;
+    }
+
+    private function cartResponse(object $cart): object
+    {
+        unset($cart->request_hash, $cart->completion_key, $cart->completion_hash);
+        $cart->items = json_decode($cart->items, true, flags: JSON_THROW_ON_ERROR);
+        $cart->approved_prices = json_decode($cart->approved_prices, true, flags: JSON_THROW_ON_ERROR);
+
+        return $cart;
+    }
+
+    private function normalizeItems(array $items): array
+    {
+        usort($items, fn (array $a, array $b) => (int) $a['product_id'] <=> (int) $b['product_id']);
+
+        return array_map(fn (array $item) => [
+            'product_id' => (int) $item['product_id'],
+            'quantity' => (int) $item['quantity'],
+        ], $items);
+    }
+
+    private function authorizeCartMutation(Workspace $workspace, object $cart): void
+    {
+        abort_unless(
+            (int) $cart->user_id === (int) $workspace->user->id
+                || in_array($workspace->user->role, Workspace::MANAGERS, true),
+            403,
+        );
+    }
+
+    private function assertRegisterForSale(Workspace $workspace, int $branch, int $register): void
+    {
+        $record = $workspace->operations('registers')->where('id', $register)->where('branch_id', $branch)->firstOrFail();
+        abort_unless($record->active, 409, 'This register is inactive.');
+        if (in_array($workspace->user->role, ['cashier', 'teller'], true)) {
+            abort_unless((int) $record->assigned_user_id === (int) $workspace->user->id, 403);
+        }
+    }
+
+    private function nextReceiptNumber(Workspace $workspace, int $branch, string $timezone): string
+    {
+        $date = CarbonImmutable::now($timezone)->toDateString();
+        $key = ['shop_id' => $workspace->shop, 'branch_id' => $branch, 'receipt_date' => $date];
+        DB::table('receipt_counters')->insertOrIgnore($key + ['next_number' => 1]);
+        $counter = DB::table('receipt_counters')->where($key)->lockForUpdate()->firstOrFail();
+        DB::table('receipt_counters')->where($key)->update(['next_number' => $counter->next_number + 1]);
+
+        return CarbonImmutable::parse($date)->format('Ymd').'-'.str_pad((string) $counter->next_number, 6, '0', STR_PAD_LEFT);
+    }
+
+    private function netOfInclusiveTax(int $gross, int $taxBps): int
+    {
+        if ($taxBps === 0) {
+            return $gross;
+        }
+        $divisor = 10000 + $taxBps;
+        $net = $this->multiplyDivide($gross, 10000, $divisor);
+
+        return $this->multiplyRemainder($gross, 10000, $divisor) * 2 >= $divisor ? $net + 1 : $net;
+    }
+
+    private function taxFor(int $taxable, int $taxBps): int
+    {
+        $tax = $this->multiplyDivide($taxable, $taxBps, 10000);
+
+        return $this->multiplyRemainder($taxable, $taxBps, 10000) >= 5000 ? $tax + 1 : $tax;
     }
 
     private function allocateDiscount(array &$items, int $discount, int $subtotal, string $field): void
