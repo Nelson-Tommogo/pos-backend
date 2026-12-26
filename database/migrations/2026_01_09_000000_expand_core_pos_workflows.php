@@ -87,6 +87,10 @@ ALTER TABLE payments ADD CONSTRAINT payments_tendered_amount_check
 UPDATE payments SET confirmed_at = created_at WHERE status = 'confirmed';
 ALTER TABLE payments ADD CONSTRAINT payments_shop_id_unique UNIQUE (shop_id, id);
 
+ALTER TABLE sale_returns ADD COLUMN payment_id bigint;
+ALTER TABLE sale_returns ADD CONSTRAINT sale_returns_payment_fk
+    FOREIGN KEY (shop_id, payment_id) REFERENCES payments (shop_id, id);
+
 CREATE TABLE sale_payment_requests (
     id bigserial PRIMARY KEY,
     shop_id bigint NOT NULL REFERENCES shops,
@@ -95,8 +99,11 @@ CREATE TABLE sale_payment_requests (
     user_id bigint NOT NULL,
     idempotency_key uuid NOT NULL,
     request_hash char(64) NOT NULL,
+    confirmation_key uuid,
+    confirmation_hash char(64),
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (shop_id, idempotency_key),
+    UNIQUE (shop_id, confirmation_key),
     FOREIGN KEY (shop_id, sale_id) REFERENCES sales (shop_id, id),
     FOREIGN KEY (shop_id, payment_id) REFERENCES payments (shop_id, id),
     FOREIGN KEY (shop_id, user_id) REFERENCES users (shop_id, id)
@@ -121,6 +128,7 @@ SQL);
     {
         DB::unprepared(<<<'SQL'
 DROP TABLE sale_payment_requests;
+ALTER TABLE sale_returns DROP CONSTRAINT sale_returns_payment_fk, DROP COLUMN payment_id;
 ALTER TABLE payments DROP CONSTRAINT payments_shop_id_unique, DROP CONSTRAINT payments_tendered_amount_check,
     DROP COLUMN refunded_minor, DROP COLUMN confirmed_at, DROP COLUMN change_minor, DROP COLUMN amount_tendered_minor,
     DROP COLUMN status;
