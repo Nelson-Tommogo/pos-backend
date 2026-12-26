@@ -32,15 +32,12 @@ class ReturnsController
             'restock' => 'sometimes|boolean',
             'note' => 'nullable|string|max:255',
             'items' => 'required|array|list|min:1|max:100',
-            'items.*' => 'required|array:product_id,quantity',
+            'items.*' => 'required|array:product_id,quantity,weight',
             'items.*.product_id' => 'required|integer|distinct',
-            'items.*.quantity' => 'required|integer|between:1,10000',
+            'items.*.quantity' => 'sometimes|required|integer|between:1,10000',
+            'items.*.weight' => 'sometimes|required|numeric|gt:0|lte:10000',
         ]);
-        usort($data['items'], fn (array $a, array $b) => $a['product_id'] <=> $b['product_id']);
-        $data['items'] = array_map(fn (array $item) => [
-            'product_id' => (int) $item['product_id'],
-            'quantity' => (int) $item['quantity'],
-        ], $data['items']);
+        $data['items'] = $this->normalizeReturnItems($data['items']);
         $hash = hash('sha256', json_encode([
             (int) $sale,
             (int) $data['shift_id'],
@@ -78,7 +75,7 @@ class ReturnsController
             $alreadyReturned = DB::table('sale_return_items')
                 ->where('shop_id', $workspace->shop)->where('sale_id', $saleRecord->id)
                 ->select('product_id')
-                ->selectRaw('sum(quantity)::integer AS quantity, sum(tax_minor)::bigint AS tax_minor')
+                ->selectRaw('sum(quantity) AS quantity, sum(tax_minor)::bigint AS tax_minor')
                 ->groupBy('product_id')->get()->keyBy('product_id');
             $requestedSubtotal = 0;
             $requestedTax = 0;
@@ -90,60 +87,82 @@ class ReturnsController
                 if ($original === null) {
                     throw ValidationException::withMessages(['items' => 'A returned product was not on the original sale.']);
                 }
-                $returnedQuantity = (int) ($alreadyReturned->get($item['product_id'])->quantity ?? 0);
-                $remaining = $original['quantity'] - $returnedQuantity;
-                if ($item['quantity'] > $remaining) {
+                $weighed = isset($original['weight']);
+                if ($weighed !== isset($item['weight']) || $weighed === isset($item['quantity'])) {
+                    throw ValidationException::withMessages(['items' => 'Return a weighed item by weight and a counted item by quantity.']);
+                }
+                $originalMilli = $weighed
+                    ? $this->toMilli($original['weight'])
+                    : ((int) $original['quantity'] * 1000);
+                $returnedMilli = $this->toMilli($alreadyReturned->get($item['product_id'])->quantity ?? 0);
+                $requestedMilli = $weighed
+                    ? $this->toMilli($item['weight'])
+                    : ((int) $item['quantity'] * 1000);
+                $remainingMilli = $originalMilli - $returnedMilli;
+                if ($requestedMilli > $remainingMilli) {
                     throw ValidationException::withMessages([
-                        'items' => "The return exceeds the remaining quantity for product {$item['product_id']}.",
+                        'items' => "The return exceeds the remaining quantity or weight for product {$item['product_id']}.",
                     ]);
                 }
                 $netLineTotal = (int) ($original['discounted_total_minor']
-                    ?? ((int) $original['price_minor'] * (int) $original['quantity']));
+                    ?? ((int) $original['price_minor'] * ($weighed ? $originalMilli : intdiv($originalMilli, 1000))));
                 $lineSubtotal = $this->multiplyDivide(
                     $netLineTotal,
-                    $returnedQuantity + $item['quantity'],
-                    (int) $original['quantity'],
-                ) - $this->multiplyDivide($netLineTotal, $returnedQuantity, (int) $original['quantity']);
+                    $returnedMilli + $requestedMilli,
+                    $originalMilli,
+                ) - $this->multiplyDivide($netLineTotal, $returnedMilli, $originalMilli);
                 $lineTax = null;
                 if (array_key_exists('tax_minor', $original)) {
                     $originalLineTax = (int) $original['tax_minor'];
                     $lineTax = $this->multiplyDivide(
                         $originalLineTax,
-                        $returnedQuantity + $item['quantity'],
-                        (int) $original['quantity'],
-                    ) - $this->multiplyDivide($originalLineTax, $returnedQuantity, (int) $original['quantity']);
+                        $returnedMilli + $requestedMilli,
+                        $originalMilli,
+                    ) - $this->multiplyDivide($originalLineTax, $returnedMilli, $originalMilli);
                     $requestedTax += $lineTax;
                 } else {
                     $hasLineTax = false;
                 }
                 $pointsRestored = $this->proportionalReturn(
                     (int) ($original['loyalty_points_redeemed'] ?? 0),
-                    $returnedQuantity,
-                    $item['quantity'],
-                    (int) $original['quantity'],
+                    $returnedMilli,
+                    $requestedMilli,
+                    $originalMilli,
                 );
                 $pointsReversed = $this->proportionalReturn(
                     (int) ($original['loyalty_points_earned'] ?? 0),
-                    $returnedQuantity,
-                    $item['quantity'],
-                    (int) $original['quantity'],
+                    $returnedMilli,
+                    $requestedMilli,
+                    $originalMilli,
                 );
                 $requestedSubtotal += $lineSubtotal;
-                $lines[] = $item + [
+                $returnQuantity = $weighed ? $this->milliString($requestedMilli) : intdiv($requestedMilli, 1000);
+                $lines[] = [
+                    'product_id' => (int) $item['product_id'],
+                    'quantity' => $returnQuantity,
+                    ...($weighed ? ['weight' => $this->milliString($requestedMilli)] : []),
                     'unit_price_minor' => (int) $original['price_minor'],
                     'subtotal_minor' => $lineSubtotal,
                     'tax_minor' => $lineTax,
                     'points_restored' => $pointsRestored,
                     'points_reversed' => $pointsReversed,
+                    'track_stock' => (bool) ($original['track_stock'] ?? true),
                 ];
-                if ($item['quantity'] < $remaining) {
+                if ($requestedMilli < $remainingMilli) {
                     $fullyReturned = false;
                 }
             }
             foreach ($originalItems as $productId => $original) {
-                $wasReturned = (int) ($alreadyReturned->get($productId)->quantity ?? 0);
-                $requested = collect($data['items'])->firstWhere('product_id', (int) $productId)['quantity'] ?? 0;
-                if ($wasReturned + $requested < $original['quantity']) {
+                $weighed = isset($original['weight']);
+                $originalMilli = $weighed
+                    ? $this->toMilli($original['weight'])
+                    : ((int) $original['quantity'] * 1000);
+                $wasReturned = $this->toMilli($alreadyReturned->get($productId)->quantity ?? 0);
+                $requestItem = collect($data['items'])->firstWhere('product_id', (int) $productId);
+                $requested = $requestItem === null
+                    ? 0
+                    : ($weighed ? $this->toMilli($requestItem['weight']) : ((int) $requestItem['quantity'] * 1000));
+                if ($wasReturned + $requested < $originalMilli) {
                     $fullyReturned = false;
                     break;
                 }
@@ -286,7 +305,7 @@ class ReturnsController
                     'subtotal_minor' => $line['subtotal_minor'],
                     'tax_minor' => $line['tax_minor'],
                 ]);
-                if ($data['restock'] ?? false) {
+                if (($data['restock'] ?? false) && $line['track_stock']) {
                     $inventory->move(
                         $workspace,
                         $saleRecord->branch_id,
@@ -336,12 +355,15 @@ class ReturnsController
             $original = $workspace->operations('sales')->where('id', $sale)->lockForUpdate()->firstOrFail();
             $existing = $workspace->records('sale_returns')->where('idempotency_key', $data['idempotency_key'])->first();
             if ($existing !== null) {
+                $originalByProduct = collect(json_decode($original->items, true, flags: JSON_THROW_ON_ERROR))->keyBy('product_id');
                 $existingItems = DB::table('sale_return_items')->where('shop_id', $workspace->shop)
                     ->where('return_id', $existing->id)->orderBy('product_id')
-                    ->get(['product_id', 'quantity'])->map(fn (object $item) => [
-                        'product_id' => (int) $item->product_id,
-                        'quantity' => (int) $item->quantity,
-                    ])->all();
+                    ->get(['product_id', 'quantity'])->map(function (object $item) use ($originalByProduct): array {
+                        $line = $originalByProduct->get($item->product_id);
+                        return isset($line['weight'])
+                            ? ['product_id' => (int) $item->product_id, 'weight' => $this->milliString($this->toMilli($item->quantity))]
+                            : ['product_id' => (int) $item->product_id, 'quantity' => (int) $item->quantity];
+                    })->all();
                 $existingHash = hash('sha256', json_encode([
                     (int) $sale,
                     (int) $data['shift_id'],
@@ -377,13 +399,18 @@ class ReturnsController
                 return response()->json($this->details($workspace, $existing));
             }
             $returned = DB::table('sale_return_items')->where('shop_id', $workspace->shop)->where('sale_id', $sale)
-                ->select('product_id')->selectRaw('sum(quantity)::integer AS quantity')->groupBy('product_id')
+                ->select('product_id')->selectRaw('sum(quantity) AS quantity')->groupBy('product_id')
                 ->get()->keyBy('product_id');
             $items = [];
             foreach (json_decode($original->items, true, flags: JSON_THROW_ON_ERROR) as $line) {
-                $remaining = (int) $line['quantity'] - (int) ($returned->get($line['product_id'])->quantity ?? 0);
+                $weighed = isset($line['weight']);
+                $originalMilli = $weighed ? $this->toMilli($line['weight']) : ((int) $line['quantity'] * 1000);
+                $returnedMilli = $this->toMilli($returned->get($line['product_id'])->quantity ?? 0);
+                $remaining = $originalMilli - $returnedMilli;
                 if ($remaining > 0) {
-                    $items[] = ['product_id' => (int) $line['product_id'], 'quantity' => $remaining];
+                    $items[] = $weighed
+                        ? ['product_id' => (int) $line['product_id'], 'weight' => $this->milliString($remaining)]
+                        : ['product_id' => (int) $line['product_id'], 'quantity' => intdiv($remaining, 1000)];
                 }
             }
             if ($items === []) {
@@ -474,8 +501,46 @@ class ReturnsController
     {
         unset($return->request_hash, $return->idempotency_key);
         $return->items = DB::table('sale_return_items')->where('shop_id', $workspace->shop)
-            ->where('return_id', $return->id)->orderBy('id')->get();
+            ->where('return_id', $return->id)->orderBy('id')->get()
+            ->map(function (object $item): object {
+                $number = round((float) $item->quantity, 3);
+                $item->quantity = $number === (float) (int) $number ? (int) $number : $number;
+
+                return $item;
+            });
 
         return $return;
+    }
+
+    private function normalizeReturnItems(array $items): array
+    {
+        usort($items, fn (array $a, array $b) => (int) $a['product_id'] <=> (int) $b['product_id']);
+
+        return array_map(function (array $item): array {
+            $normalized = ['product_id' => (int) $item['product_id']];
+            if (isset($item['quantity'])) {
+                $normalized['quantity'] = (int) $item['quantity'];
+            }
+            if (isset($item['weight'])) {
+                $normalized['weight'] = $this->milliString($this->toMilli($item['weight']));
+            }
+
+            return $normalized;
+        }, $items);
+    }
+
+    private function toMilli(int|float|string $value): int
+    {
+        $decimal = (string) $value;
+        if (preg_match('/\A([0-9]+)(?:\.([0-9]{1,3}))?\z/D', $decimal, $matches) !== 1) {
+            throw ValidationException::withMessages(['items' => 'Quantity or weight must be a positive number with at most three decimal places.']);
+        }
+
+        return ((int) $matches[1] * 1000) + (int) str_pad($matches[2] ?? '', 3, '0');
+    }
+
+    private function milliString(int $milli): string
+    {
+        return intdiv($milli, 1000).'.'.str_pad((string) ($milli % 1000), 3, '0', STR_PAD_LEFT);
     }
 }

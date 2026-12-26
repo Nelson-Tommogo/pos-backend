@@ -6,6 +6,7 @@ use App\Http\AuditTrail;
 use App\Http\SalesController;
 use App\Http\Workspace;
 use App\Models\User;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -19,17 +20,14 @@ class SalePaymentIntents
         $this->expireStale();
         $branch = $workspace->branch((int) $checkout['branch_id']);
         $checkout['branch_id'] = $branch;
-        usort($checkout['items'], fn (array $a, array $b) => $a['product_id'] <=> $b['product_id']);
-        $checkout['items'] = array_map(fn (array $item) => [
-            'product_id' => (int) $item['product_id'],
-            'quantity' => (int) $item['quantity'],
-        ], $checkout['items']);
+        $sales = app(SalesController::class);
+        $checkout['items'] = $sales->normalizeItems($checkout['items']);
         if (isset($checkout['customer'])) {
             ksort($checkout['customer']);
         }
         $hash = hash('sha256', json_encode([$checkout, $phone], JSON_THROW_ON_ERROR));
 
-        [$intent, $amount] = DB::transaction(function () use ($workspace, $checkout, $phone, $hash, $branch): array {
+        [$intent, $amount] = DB::transaction(function () use ($workspace, $checkout, $phone, $hash, $branch, $sales): array {
             $shop = DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
             if ($shop->currency !== 'KES') {
                 throw ValidationException::withMessages(['branch_id' => 'M-Pesa checkout is available only for KES shops.']);
@@ -66,27 +64,26 @@ class SalePaymentIntents
             $products = $workspace->records('products')
                 ->whereIn('id', array_column($checkout['items'], 'product_id'))
                 ->get()->keyBy('id');
-            $subtotal = 0;
+            $sales->validateSaleItemCapabilities($workspace, $checkout['items']);
+            $categories = $workspace->records('tax_categories')
+                ->whereIn('id', $products->pluck('tax_category_id')->filter()->unique())
+                ->get()->keyBy('id');
             $productQuote = [];
             foreach ($checkout['items'] as $item) {
                 $product = $products[$item['product_id']];
-                $subtotal += (int) $product->price_minor * $item['quantity'];
+                $category = $product->tax_category_id === null ? null : $categories[$product->tax_category_id];
                 $productQuote[$item['product_id']] = [
                     'name' => $product->name,
                     'sku' => $product->sku,
                     'category' => $product->category,
                     'price_minor' => (int) $product->price_minor,
                     'cost_minor' => (int) $product->cost_minor,
+                    'tax_category_id' => $category === null ? null : (int) $category->id,
+                    'tax_rate_bps' => $category === null ? null : (int) $category->rate_bps,
+                    'tax_pricing_mode' => $category?->pricing_mode,
                 ];
             }
-            $discount = (int) ($checkout['discount_minor'] ?? 0);
-            if ($discount > $subtotal) {
-                throw ValidationException::withMessages(['discount_minor' => 'The discount cannot exceed the item subtotal.']);
-            }
-            $taxableSubtotal = $subtotal - $discount;
-            $tax = intdiv($taxableSubtotal, 10000) * $shop->tax_bps
-                + intdiv(($taxableSubtotal % 10000) * $shop->tax_bps + 5000, 10000);
-            $amount = $taxableSubtotal + $tax;
+            $amount = $sales->quoteAmount($workspace, $checkout['items'], (int) ($checkout['discount_minor'] ?? 0));
             if ($amount < 1) {
                 throw ValidationException::withMessages(['discount_minor' => 'A provider payment must have a positive amount.']);
             }
@@ -113,12 +110,20 @@ class SalePaymentIntents
 
             foreach ($checkout['items'] as $item) {
                 $key = ['shop_id' => $workspace->shop, 'branch_id' => $branch, 'product_id' => $item['product_id']];
+                $product = $products[$item['product_id']];
+                if (! $product->track_stock) {
+                    continue;
+                }
                 DB::table('inventory')->insertOrIgnore($key);
                 $stock = DB::table('inventory')->where($key)->lockForUpdate()->firstOrFail();
-                if ($stock->quantity - $stock->reserved_quantity < $item['quantity']) {
+                $needed = isset($item['weight'])
+                    ? $sales->weightToMilli($item['weight'])
+                    : ((int) $item['quantity'] * 1000);
+                $available = $this->toMilli($stock->quantity) - $this->toMilli($stock->reserved_quantity);
+                if (! $workspace->capabilities()->allow_negative_stock && $available < $needed) {
                     throw ValidationException::withMessages(['items' => "Insufficient available stock for product {$item['product_id']}."]);
                 }
-                DB::table('inventory')->where($key)->increment('reserved_quantity', $item['quantity']);
+                DB::table('inventory')->where($key)->increment('reserved_quantity', $this->fromMilli($needed));
             }
 
             $id = $query->insertGetId([
@@ -310,25 +315,36 @@ class SalePaymentIntents
         }
         $products = DB::table('products')->where('shop_id', $intent->shop_id)
             ->whereIn('id', array_column($checkout['items'], 'product_id'))->get()->keyBy('id');
-        $subtotal = 0;
+        $quoteRequest = Request::create('/api/v1/sales/checkout', 'POST');
+        $quoteUser = User::query()->findOrFail($intent->user_id);
+        $quoteRequest->setUserResolver(fn () => $quoteUser);
+        $shopWorkspace = new Workspace($quoteRequest);
+        $categories = DB::table('tax_categories')->where('shop_id', $intent->shop_id)
+            ->whereIn('id', $products->pluck('tax_category_id')->filter()->unique())->get()->keyBy('id');
         foreach ($checkout['items'] as $item) {
             $product = $products[$item['product_id']] ?? null;
             $priced = $quote['products'][$item['product_id']] ?? null;
+            $category = $product === null || $product->tax_category_id === null
+                ? null
+                : $categories[$product->tax_category_id];
             if ($product === null || ! is_array($priced)
                 || $product->name !== ($priced['name'] ?? null)
                 || $product->sku !== ($priced['sku'] ?? null)
                 || $product->category !== ($priced['category'] ?? null)
                 || (int) $product->price_minor !== ($priced['price_minor'] ?? null)
-                || (int) $product->cost_minor !== ($priced['cost_minor'] ?? null)) {
+                || (int) $product->cost_minor !== ($priced['cost_minor'] ?? null)
+                || ($category === null ? null : (int) $category->id) !== ($priced['tax_category_id'] ?? null)
+                || ($category === null ? null : (int) $category->rate_bps) !== ($priced['tax_rate_bps'] ?? null)
+                || ($category?->pricing_mode) !== ($priced['tax_pricing_mode'] ?? null)) {
                 return false;
             }
-            $subtotal += (int) $product->price_minor * (int) $item['quantity'];
         }
-        $taxable = $subtotal - (int) ($checkout['discount_minor'] ?? 0);
-        $tax = intdiv($taxable, 10000) * $shop->tax_bps
-            + intdiv(($taxable % 10000) * $shop->tax_bps + 5000, 10000);
 
-        return $taxable + $tax === (int) $intent->amount_minor;
+        return app(SalesController::class)->quoteAmount(
+            $shopWorkspace,
+            $checkout['items'],
+            (int) ($checkout['discount_minor'] ?? 0),
+        ) === (int) $intent->amount_minor;
     }
 
     private function fail(int $id, string $code): void
@@ -376,18 +392,40 @@ class SalePaymentIntents
             return;
         }
         $checkout = json_decode($intent->checkout, true, flags: JSON_THROW_ON_ERROR);
+        $products = DB::table('products')->where('shop_id', $intent->shop_id)
+            ->whereIn('id', array_column($checkout['items'], 'product_id'))->get()->keyBy('id');
         foreach ($checkout['items'] as $item) {
+            $product = $products[$item['product_id']] ?? null;
+            if ($product === null) {
+                throw new \LogicException('A payment intent product no longer exists.');
+            }
+            if (! $product->track_stock) {
+                continue;
+            }
             $key = [
                 'shop_id' => $intent->shop_id,
                 'branch_id' => $intent->branch_id,
                 'product_id' => $item['product_id'],
             ];
             $stock = DB::table('inventory')->where($key)->lockForUpdate()->firstOrFail();
-            if ($stock->reserved_quantity < $item['quantity']) {
+            $needed = isset($item['weight'])
+                ? (int) round((float) $item['weight'] * 1000)
+                : ((int) $item['quantity'] * 1000);
+            if ($this->toMilli($stock->reserved_quantity) < $needed) {
                 throw new \LogicException('The payment intent reservation is inconsistent with inventory.');
             }
-            DB::table('inventory')->where($key)->decrement('reserved_quantity', $item['quantity']);
+            DB::table('inventory')->where($key)->decrement('reserved_quantity', $this->fromMilli($needed));
         }
+    }
+
+    private function toMilli(int|float|string $value): int
+    {
+        return (int) round((float) $value * 1000);
+    }
+
+    private function fromMilli(int $value): string
+    {
+        return intdiv($value, 1000).'.'.str_pad((string) ($value % 1000), 3, '0', STR_PAD_LEFT);
     }
 
     private function intent(int $id): object

@@ -64,6 +64,9 @@ ALTER TABLE inventory ALTER COLUMN reserved_quantity SET DEFAULT 0;
 ALTER TABLE inventory ADD CONSTRAINT inventory_reserved_quantity_check CHECK (reserved_quantity >= 0);
 
 ALTER TABLE stock_movements ALTER COLUMN delta TYPE numeric(14,3) USING delta::numeric;
+ALTER TABLE sale_return_items DROP CONSTRAINT IF EXISTS sale_return_items_quantity_check;
+ALTER TABLE sale_return_items ALTER COLUMN quantity TYPE numeric(14,3) USING quantity::numeric;
+ALTER TABLE sale_return_items ADD CONSTRAINT sale_return_items_quantity_check CHECK (quantity > 0);
 SQL);
     }
 
@@ -71,6 +74,9 @@ SQL);
     {
         DB::unprepared(<<<'SQL'
 ALTER TABLE stock_movements ALTER COLUMN delta TYPE integer USING round(delta)::integer;
+ALTER TABLE sale_return_items DROP CONSTRAINT IF EXISTS sale_return_items_quantity_check;
+ALTER TABLE sale_return_items ALTER COLUMN quantity TYPE integer USING round(quantity)::integer;
+ALTER TABLE sale_return_items ADD CONSTRAINT sale_return_items_quantity_check CHECK (quantity > 0);
 ALTER TABLE inventory DROP CONSTRAINT IF EXISTS inventory_quantity_check;
 ALTER TABLE inventory DROP CONSTRAINT IF EXISTS inventory_reserved_quantity_check;
 ALTER TABLE inventory ALTER COLUMN quantity TYPE integer USING round(quantity)::integer;

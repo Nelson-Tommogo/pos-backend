@@ -629,6 +629,7 @@ class SalesController
                         'rate_bps' => (int) $taxCategory->rate_bps,
                         'pricing_mode' => $taxCategory->pricing_mode,
                     ],
+                    'track_stock' => (bool) $product->track_stock,
                     'batch_number' => $item['batch_number'] ?? $product->batch_number,
                     'expiry_date' => $item['expiry_date'] ?? $product->expiry_date,
                     'prescription_reference' => $item['prescription_reference'] ?? null,
