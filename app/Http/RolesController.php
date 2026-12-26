@@ -140,7 +140,10 @@ class RolesController
         if ($workspace->isPlatformAdmin() || $workspace->hasPermission('shop.admin')) {
             return;
         }
-        $excess = array_diff($permissions, RoleCatalog::forUser($workspace->user));
+        $excess = array_filter(
+            $permissions,
+            fn (string $permission) => ! $workspace->hasPermission($permission),
+        );
         if ($excess !== []) {
             throw ValidationException::withMessages([
                 'permissions' => 'A role cannot grant permissions that you do not have.',

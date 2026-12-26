@@ -128,7 +128,7 @@ class AdministrationController
         $roleRecord = $workspace->records('roles')->where('role_key', $role)->lockForUpdate()->firstOrFail();
         $rolePermissions = json_decode($roleRecord->permissions, true, flags: JSON_THROW_ON_ERROR);
         if (! $workspace->isPlatformAdmin() && ! $workspace->hasPermission('shop.admin')
-            && array_diff($rolePermissions, RoleCatalog::forUser($workspace->user)) !== []) {
+            && array_filter($rolePermissions, fn (string $permission) => ! $workspace->hasPermission($permission)) !== []) {
             throw ValidationException::withMessages(['role' => 'You cannot assign a role with permissions you do not have.']);
         }
         $businessWide = $roleRecord->scope === 'business';
