@@ -236,8 +236,6 @@ class AdministrationController
 
     public function receiptSettings(Workspace $workspace)
     {
-        $workspace->authorizePermission('settings.read');
-
         return response()->json($this->receiptWithLogoUrl($workspace->settings()->receipt));
     }
 

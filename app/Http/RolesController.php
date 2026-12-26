@@ -42,22 +42,27 @@ class RolesController
         if (in_array($roleKey, ['platform_admin', ...array_keys(RoleCatalog::systemRoles())], true)) {
             throw ValidationException::withMessages(['name' => 'This role name is reserved.']);
         }
-        if ($workspace->records('roles')->where('role_key', $roleKey)->exists()) {
-            throw ValidationException::withMessages(['name' => 'A role with this generated key already exists.']);
-        }
 
-        $id = $workspace->records('roles')->insertGetId([
-            'shop_id' => $workspace->shop,
-            'role_key' => $roleKey,
-            'name' => $data['name'],
-            'scope' => $data['scope'],
-            'permissions' => json_encode($data['permissions'], JSON_THROW_ON_ERROR),
-            'is_system' => false,
-            'created_by' => $workspace->user->id,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        $id = DB::transaction(function () use ($workspace, $data, $roleKey): int {
+            DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
+            if ($workspace->records('roles')->where('role_key', $roleKey)->exists()) {
+                throw ValidationException::withMessages(['name' => 'A role with this generated key already exists.']);
+            }
+
+            return $workspace->records('roles')->insertGetId([
+                'shop_id' => $workspace->shop,
+                'role_key' => $roleKey,
+                'name' => $data['name'],
+                'scope' => $data['scope'],
+                'permissions' => json_encode($data['permissions'], JSON_THROW_ON_ERROR),
+                'is_system' => false,
+                'created_by' => $workspace->user->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }, 3);
         $request->attributes->set('audit_subject_id', $id);
+        $request->attributes->set('audit_shop_id', $workspace->shop);
         $request->attributes->set('audit_details', ['role_key' => $roleKey, 'permissions' => $data['permissions']]);
 
         return response()->json($this->present($workspace->records('roles')->where('id', $id)->firstOrFail()), 201);
@@ -66,39 +71,49 @@ class RolesController
     public function update(Request $request, Workspace $workspace, int $role)
     {
         $workspace->authorizePermission('roles.manage');
-        $query = $workspace->records('roles')->where('id', $role);
-        $current = (clone $query)->lockForUpdate()->firstOrFail();
-        abort_if($current->is_system, 403, 'Built-in roles cannot be changed.');
-        $data = $this->validated($request, $workspace, partial: true, roleId: $role);
-        if (isset($data['permissions'])) {
-            $this->assertPermissionsWithinActor($workspace, $data['permissions']);
-        }
-        if (isset($data['scope']) && $data['scope'] !== $current->scope
-            && $workspace->records('users')->where('role', $current->role_key)->exists()) {
-            throw ValidationException::withMessages(['scope' => 'Reassign users before changing the role scope.']);
-        }
-        if ($data !== []) {
-            $query->update(array_intersect_key($data, array_flip(['name', 'scope', 'permissions']))
-                + ['updated_at' => now()]);
-        }
-        $request->attributes->set('audit_subject_id', $role);
-        $request->attributes->set('audit_details', ['updated_fields' => array_keys($data)]);
+        $record = DB::transaction(function () use ($request, $workspace, $role): object {
+            $query = $workspace->records('roles')->where('id', $role);
+            $current = (clone $query)->lockForUpdate()->firstOrFail();
+            abort_if($current->is_system, 403, 'Built-in roles cannot be changed.');
+            $data = $this->validated($request, $workspace, partial: true, roleId: $role);
+            if (isset($data['permissions'])) {
+                $this->assertPermissionsWithinActor($workspace, $data['permissions']);
+            }
+            if (isset($data['scope']) && $data['scope'] !== $current->scope
+                && $workspace->records('users')->where('role', $current->role_key)->exists()) {
+                throw ValidationException::withMessages(['scope' => 'Reassign users before changing the role scope.']);
+            }
+            if ($data !== []) {
+                $query->update(array_intersect_key($data, array_flip(['name', 'scope', 'permissions']))
+                    + ['updated_at' => now()]);
+            }
 
-        return response()->json($this->present($query->firstOrFail()));
+            return $query->firstOrFail();
+        }, 3);
+        $request->attributes->set('audit_subject_id', $role);
+        $request->attributes->set('audit_shop_id', $workspace->shop);
+        $request->attributes->set('audit_details', ['updated_fields' => array_keys($request->all())]);
+
+        return response()->json($this->present($record));
     }
 
     public function destroy(Request $request, Workspace $workspace, int $role)
     {
         $workspace->authorizePermission('roles.manage');
-        $record = $workspace->records('roles')->where('id', $role)->firstOrFail();
-        abort_if($record->is_system, 403, 'Built-in roles cannot be deleted.');
-        abort_if(
-            $workspace->records('users')->where('role', $record->role_key)->exists(),
-            409,
-            'Reassign users before deleting this role.',
-        );
-        $workspace->records('roles')->where('id', $role)->delete();
+        $record = DB::transaction(function () use ($workspace, $role): object {
+            $record = $workspace->records('roles')->where('id', $role)->lockForUpdate()->firstOrFail();
+            abort_if($record->is_system, 403, 'Built-in roles cannot be deleted.');
+            abort_if(
+                $workspace->records('users')->where('role', $record->role_key)->exists(),
+                409,
+                'Reassign users before deleting this role.',
+            );
+            $workspace->records('roles')->where('id', $role)->delete();
+
+            return $record;
+        }, 3);
         $request->attributes->set('audit_subject_id', $role);
+        $request->attributes->set('audit_shop_id', $workspace->shop);
         $request->attributes->set('audit_details', ['role_key' => $record->role_key]);
 
         return response()->noContent();
