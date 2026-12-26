@@ -10,6 +10,18 @@ use Illuminate\Validation\Rule;
 
 class Workspace
 {
+    private const PERMISSION_IMPLICATIONS = [
+        'products.manage' => ['products.read'],
+        'inventory.manage' => ['inventory.read'],
+        'purchases.manage' => ['purchases.read'],
+        'suppliers.manage' => ['suppliers.read'],
+        'customers.manage' => ['customers.read'],
+        'expenses.manage' => ['expenses.read'],
+        'registers.manage' => ['registers.read'],
+        'users.manage' => ['users.read'],
+        'settings.manage' => ['settings.read'],
+    ];
+
     public const ROLES = ['administrator', 'branch_manager', 'store_manager', 'cashier', 'teller', 'accountant', 'stock_clerk'];
     public const SALES = ['administrator', 'branch_manager', 'store_manager', 'cashier', 'teller'];
     public const STOCK = ['administrator', 'branch_manager', 'store_manager', 'stock_clerk'];
@@ -89,6 +101,11 @@ class Workspace
     public function hasAnyPermission(array $permissions): bool
     {
         $userPermissions = RoleCatalog::forUser($this->user);
+        foreach (self::PERMISSION_IMPLICATIONS as $grant => $implied) {
+            if (in_array($grant, $userPermissions, true)) {
+                $userPermissions = [...$userPermissions, ...$implied];
+            }
+        }
 
         return $this->user->role === 'platform_admin'
             || in_array('shop.admin', $userPermissions, true)
