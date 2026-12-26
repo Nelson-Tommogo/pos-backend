@@ -19,7 +19,7 @@ class TaxCategoriesController
 
     public function store(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('tax_categories.manage');
         $data = $request->validate([
             'name' => [
                 'required', 'string', 'max:120',

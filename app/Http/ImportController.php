@@ -234,10 +234,18 @@ class ImportController
 
     private function authorize(Workspace $workspace, string $resource): void
     {
-        $roles = in_array($resource, ['users', 'customers', 'products'], true)
-            ? ['administrator']
-            : Workspace::STOCK;
-        $workspace->authorize($roles);
+        $permission = match ($resource) {
+            'users' => 'users.manage',
+            'products' => 'products.manage',
+            'customers' => 'customers.manage',
+            default => null,
+        };
+        if ($permission !== null) {
+            $workspace->authorizePermission($permission);
+
+            return;
+        }
+        $workspace->authorize(Workspace::STOCK);
     }
 
     private function invalid(string $message): never

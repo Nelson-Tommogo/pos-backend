@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\User;
+use App\Http\RoleCatalog;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +42,7 @@ final class OmnipowerDemoSeeder extends Seeder
                 $shopId = DB::table('shops')->insertGetId(['name' => self::SHOP_NAME]);
             }
             $shopId = (int) $shopId;
+            RoleCatalog::ensureSystemRoles($shopId);
 
             if ($platformAdmin === null) {
                 $platformAdmin = User::create([

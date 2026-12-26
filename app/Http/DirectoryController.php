@@ -93,7 +93,7 @@ class DirectoryController
 
     public function uploadProductImage(Request $request, Workspace $workspace, int $id)
     {
-        $workspace->authorize(Workspace::STOCK);
+        $workspace->authorizePermission('products.manage');
         $image = $request->validate([
             'image' => 'required|image|mimes:jpeg,png,webp|max:5120',
         ])['image'];
@@ -130,7 +130,7 @@ class DirectoryController
 
     public function deleteProductImage(Request $request, Workspace $workspace, int $id)
     {
-        $workspace->authorize(Workspace::STOCK);
+        $workspace->authorizePermission('products.manage');
 
         $product = DB::transaction(function () use ($workspace, $id, $request) {
             $product = $workspace->records('products')->where('id', $id)->lockForUpdate()->firstOrFail();
@@ -151,7 +151,11 @@ class DirectoryController
 
     public function save(Request $request, Workspace $workspace, string $resource, ?int $id = null)
     {
-        $workspace->authorize(self::WRITE_ROLES[$resource]);
+        if ($resource === 'products') {
+            $workspace->authorizePermission('products.manage');
+        } else {
+            $workspace->authorize(self::WRITE_ROLES[$resource]);
+        }
         $query = $this->query($workspace, $resource);
         $current = $id === null ? null : (clone $query)->where('id', $id)->firstOrFail();
         $data = $resource === 'products'
@@ -277,10 +281,10 @@ class DirectoryController
         if ($resource === 'branches' && $workspace->user->branch_id !== null) {
             $query->where('id', $workspace->user->branch_id);
         }
-        if ($resource === 'customers' && ! in_array($workspace->user->role, Workspace::FINANCE, true)) {
+        if ($resource === 'customers' && ! $workspace->hasPermission('payments.read')) {
             $query->select('id', 'shop_id', 'name', 'email', 'phone', 'address', 'loyalty_points');
         }
-        if ($resource === 'products' && in_array($workspace->user->role, ['cashier', 'teller'], true)) {
+        if ($resource === 'products' && ! $workspace->hasPermission('products.cost.read')) {
             $query->select(
                 'id', 'shop_id', 'name', 'sku', 'barcode', 'category', 'variant', 'variants',
                 'price_minor', 'tax_bps', 'tax_inclusive', 'tax_category_id', 'unit', 'is_weighed',

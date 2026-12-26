@@ -13,6 +13,7 @@ use App\Http\PurchasesController;
 use App\Http\RegisterController;
 use App\Http\ReportsController;
 use App\Http\ReturnsController;
+use App\Http\RolesController;
 use App\Http\SalePaymentIntentsController;
 use App\Http\SalesController;
 use App\Http\SubscriptionController;
@@ -20,7 +21,7 @@ use App\Http\TaxCategoriesController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-foreach (['id', 'shop', 'customer', 'invoice', 'attempt', 'branch', 'product', 'register', 'sale', 'shift', 'gift_card', 'paymentId'] as $parameter) {
+foreach (['id', 'shop', 'customer', 'invoice', 'attempt', 'branch', 'product', 'register', 'sale', 'shift', 'gift_card', 'paymentId', 'role'] as $parameter) {
     Route::pattern($parameter, '[0-9]{1,18}');
 }
 Route::pattern('clientUuid', '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}');
@@ -48,6 +49,12 @@ Route::prefix('v1')->group(function (): void {
         Route::get('settings', [AdministrationController::class, 'settings']);
         Route::put('settings', [AdministrationController::class, 'updateCapabilities'])->middleware(AuditMutation::class.':settings.capabilities.update,shop');
         Route::patch('settings', [AdministrationController::class, 'updateSettings'])->middleware(AuditMutation::class.':settings.update,shop');
+        Route::get('roles', [RolesController::class, 'index']);
+        Route::post('roles', [RolesController::class, 'store'])->middleware(AuditMutation::class.':role.create,role');
+        Route::get('roles/{role}', [RolesController::class, 'show']);
+        Route::put('roles/{role}', [RolesController::class, 'update'])->middleware(AuditMutation::class.':role.update,role');
+        Route::patch('roles/{role}', [RolesController::class, 'update'])->middleware(AuditMutation::class.':role.update,role');
+        Route::delete('roles/{role}', [RolesController::class, 'destroy'])->middleware(AuditMutation::class.':role.delete,role');
         Route::get('tax-categories', [TaxCategoriesController::class, 'index']);
         Route::post('tax-categories', [TaxCategoriesController::class, 'store'])->middleware(AuditMutation::class.':tax_category.create,tax_category');
         Route::get('receipt-settings', [AdministrationController::class, 'receiptSettings']);

@@ -45,10 +45,6 @@ class Workspace
 
     public function authorizeRead(array $roles): void
     {
-        if ($this->user->role === 'platform_admin') {
-            return;
-        }
-
         $this->authorize($roles);
     }
 
@@ -67,7 +63,39 @@ class Workspace
 
     public function authorize(array $roles): void
     {
-        abort_unless($this->user->role === 'administrator' || in_array($this->user->role, $roles, true), 403);
+        abort_unless(
+            $this->user->role === 'platform_admin'
+                || in_array('shop.admin', RoleCatalog::forUser($this->user), true)
+                || RoleCatalog::hasAnyRole($this->user, $roles),
+            403,
+        );
+    }
+
+    public function authorizePermission(string $permission): void
+    {
+        abort_unless($this->hasPermission($permission), 403);
+    }
+
+    public function hasPermission(string $permission): bool
+    {
+        return $this->user->role === 'platform_admin'
+            || in_array('shop.admin', RoleCatalog::forUser($this->user), true)
+            || in_array($permission, RoleCatalog::forUser($this->user), true);
+    }
+
+    public function hasAnyRole(array $roles): bool
+    {
+        return RoleCatalog::hasAnyRole($this->user, $roles);
+    }
+
+    public function userHasAnyRole(User $user, array $roles): bool
+    {
+        return RoleCatalog::hasAnyRole($user, $roles);
+    }
+
+    public function isPlatformAdmin(): bool
+    {
+        return $this->user->role === 'platform_admin';
     }
 
     public function records(string $table): Builder

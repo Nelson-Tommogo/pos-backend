@@ -28,6 +28,7 @@ class AdministrationController
 
         return DB::transaction(function () use ($data) {
             $shop = DB::table('shops')->insertGetId(['name' => $data['shop_name']]);
+            RoleCatalog::ensureSystemRoles((int) $shop);
             unset($data['shop_name']);
             $administrator = $this->createAdministrator($shop, $data);
 
@@ -68,7 +69,7 @@ class AdministrationController
 
     public function team(Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorizeRead(['administrator', 'branch_manager', 'store_manager']);
+        $workspace->authorizePermission('users.read');
         $query = User::where('shop_id', $workspace->shop);
         if ($workspace->user->branch_id !== null) {
             $query->where('branch_id', $workspace->user->branch_id);
@@ -79,7 +80,7 @@ class AdministrationController
 
     public function user(Request $request, Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('users.manage');
         $data = $request->all();
         return DB::transaction(function () use ($workspace, $id, $data) {
             $user = $id === null ? null : User::where('shop_id', $workspace->shop)->lockForUpdate()->findOrFail($id);
@@ -91,7 +92,7 @@ class AdministrationController
 
     public function invite(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('users.manage');
         $user = $this->saveUser($workspace, $request->only('name', 'email', 'role', 'branch_id') + [
             'password' => Str::random(48),
         ]);
@@ -112,21 +113,40 @@ class AdministrationController
             'name' => "$required|string|max:160",
             'email' => [$required, 'email', 'max:255', $email],
             'password' => [$required, 'string', 'min:12', 'regex:/\\A[^\\x00]{1,72}\\z/'],
-            'role' => [$required, Rule::in(Workspace::ROLES)],
+            'role' => [
+                $required,
+                Rule::exists('roles', 'role_key')->where('shop_id', $workspace->shop),
+            ],
             'branch_id' => ['nullable', 'integer', $workspace->exists('branches')],
         ])->validate();
         $role = $data['role'] ?? $user?->role;
         $branch = array_key_exists('branch_id', $data) ? $data['branch_id'] : $user?->branch_id;
-        if ($role !== 'administrator' && $branch === null) {
+        $roleRecord = $workspace->records('roles')->where('role_key', $role)->firstOrFail();
+        $rolePermissions = json_decode($roleRecord->permissions, true, flags: JSON_THROW_ON_ERROR);
+        if (! $workspace->isPlatformAdmin() && ! $workspace->hasPermission('shop.admin')
+            && array_diff($rolePermissions, RoleCatalog::forUser($workspace->user)) !== []) {
+            throw ValidationException::withMessages(['role' => 'You cannot assign a role with permissions you do not have.']);
+        }
+        $businessWide = $roleRecord->scope === 'business';
+        if (! $businessWide && $branch === null) {
             throw ValidationException::withMessages(['branch_id' => 'A branch is required for this role.']);
         }
-        if ($user?->id === $workspace->user->id && $role !== 'administrator') {
-            throw ValidationException::withMessages(['role' => 'You cannot remove your own administrator role.']);
+        if ($businessWide && $branch !== null) {
+            throw ValidationException::withMessages(['branch_id' => 'Business-wide roles must not be assigned to a branch.']);
         }
-        $data['branch_id'] = $role === 'administrator' ? null : $branch;
-        if ($user !== null && DB::table('registers')->where('shop_id', $workspace->shop)->where('assigned_user_id', $user->id)->exists()
-            && ((int) $data['branch_id'] !== (int) $user->branch_id || ! in_array($role, Workspace::SALES, true))) {
-            throw ValidationException::withMessages(['role' => 'Reassign registers before changing this user\'s branch or role.']);
+        if ($user?->id === $workspace->user->id
+            && in_array('shop.admin', RoleCatalog::forUser($user), true)
+            && ! in_array('shop.admin', $rolePermissions, true)) {
+            throw ValidationException::withMessages(['role' => 'You cannot remove your own business administrator access.']);
+        }
+        $data['branch_id'] = $businessWide ? null : $branch;
+        if ($user !== null && DB::table('registers')->where('shop_id', $workspace->shop)->where('assigned_user_id', $user->id)->exists()) {
+            $candidate = clone $user;
+            $candidate->role = $role;
+            if ((int) $data['branch_id'] !== (int) $user->branch_id
+                || ! $workspace->userHasAnyRole($candidate, Workspace::SALES)) {
+                throw ValidationException::withMessages(['role' => 'Reassign registers before changing this user\'s branch or role.']);
+            }
         }
 
         if ($user === null) {
@@ -157,7 +177,7 @@ class AdministrationController
 
     public function updateCapabilities(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('settings.manage');
         $flags = [
             'supports_weighed_items', 'supports_variants', 'supports_modifiers',
             'supports_batch_expiry', 'supports_table_orders', 'supports_recipe_deduction',
@@ -221,7 +241,7 @@ class AdministrationController
 
     public function updateReceiptSettings(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('settings.manage');
         $receipt = $this->validateReceipt($request->all());
         $this->saveReceiptSettings($workspace, $receipt);
 
@@ -230,7 +250,7 @@ class AdministrationController
 
     public function uploadReceiptLogo(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('settings.manage');
         $image = $request->validate([
             'image' => 'required|image|mimes:jpeg,png,webp|max:5120',
         ])['image'];
@@ -269,7 +289,7 @@ class AdministrationController
 
     public function deleteReceiptLogo(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('settings.manage');
         $previousPath = DB::transaction(function () use ($workspace, $request): ?string {
             $shop = DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
             $receipt = (array) json_decode($shop->receipt, true);
@@ -292,7 +312,7 @@ class AdministrationController
 
     public function updateSettings(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('settings.manage');
         $data = $request->validate([
             'name' => 'sometimes|required|string|max:160',
             'currency' => 'sometimes|required|regex:/^[A-Z]{3}$/',
