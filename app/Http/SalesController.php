@@ -19,7 +19,23 @@ class SalesController
         $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
         $query = $workspace->operations('sales');
         if ($id !== null) {
-            return response()->json($this->receipt($workspace, $query->where('id', $id)->firstOrFail()));
+            $sale = $query->where('id', $id)->first();
+            if ($sale !== null) {
+                return response()->json($this->receipt($workspace, $sale));
+            }
+
+            $cartQuery = $workspace->records('sale_carts')->where('id', $id);
+            if ($workspace->user->branch_id !== null) {
+                $cartQuery->where('branch_id', $workspace->user->branch_id);
+            }
+            $cart = $cartQuery->firstOrFail();
+            abort_unless(
+                (int) $cart->user_id === (int) $workspace->user->id
+                    || in_array($workspace->user->role, Workspace::MANAGERS, true),
+                403,
+            );
+
+            return response()->json($this->cartResponse($cart));
         }
 
         $filters = $request->validate([
@@ -60,18 +76,300 @@ class SalesController
             ->orderByDesc('id')->paginate(50)->withQueryString();
     }
 
+    public function createCart(Request $request, Workspace $workspace)
+    {
+        $workspace->authorize(Workspace::SALES);
+        $data = $request->validate([
+            'client_uuid' => 'required|uuid',
+            'branch_id' => 'required|integer',
+            'register_id' => ['sometimes', 'required', 'integer', $workspace->exists('registers')],
+            'device_id' => 'nullable|string|max:120',
+            'items' => 'sometimes|array|list|max:100',
+            'items.*' => 'required|array:product_id,quantity',
+            'items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
+            'items.*.quantity' => 'required|integer|between:1,10000',
+        ]);
+        $branch = $workspace->branch((int) $data['branch_id']);
+        $items = $this->normalizeItems($data['items'] ?? []);
+        $registerId = isset($data['register_id']) ? (int) $data['register_id'] : null;
+        if ($registerId !== null) {
+            $this->assertRegisterForSale($workspace, $branch, $registerId);
+        }
+        $requestHash = hash('sha256', json_encode([$branch, $registerId, $items], JSON_THROW_ON_ERROR));
+
+        return DB::transaction(function () use ($workspace, $data, $branch, $registerId, $items, $requestHash) {
+            DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
+            $existing = $workspace->records('sale_carts')->where('client_uuid', $data['client_uuid'])->first();
+            if ($existing !== null) {
+                abort_unless(
+                    (int) $existing->user_id === (int) $workspace->user->id
+                        && hash_equals($existing->request_hash, $requestHash),
+                    409,
+                    'The client sale UUID is already in use.',
+                );
+
+                return response()->json($this->cartResponse($existing));
+            }
+
+            $id = DB::table('sale_carts')->insertGetId([
+                'shop_id' => $workspace->shop,
+                'branch_id' => $branch,
+                'register_id' => $registerId,
+                'user_id' => $workspace->user->id,
+                'client_uuid' => $data['client_uuid'],
+                'request_hash' => $requestHash,
+                'items' => json_encode($items, JSON_THROW_ON_ERROR),
+            ]);
+
+            return response()->json($this->cartResponse(
+                $workspace->records('sale_carts')->where('id', $id)->firstOrFail(),
+            ), 201);
+        }, 3);
+    }
+
+    public function updateCart(Request $request, Workspace $workspace, int $sale)
+    {
+        $workspace->authorize(Workspace::SALES);
+        $data = $request->validate([
+            'items' => 'required|array|list|max:100',
+            'items.*' => 'required|array:product_id,quantity',
+            'items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
+            'items.*.quantity' => 'required|integer|between:1,10000',
+        ]);
+        $items = $this->normalizeItems($data['items']);
+
+        return DB::transaction(function () use ($request, $workspace, $sale, $items) {
+            $cart = $workspace->records('sale_carts')->where('id', $sale)->lockForUpdate()->firstOrFail();
+            $this->authorizeCartMutation($workspace, $cart);
+            abort_if($cart->state !== 'draft', 409, 'A completed cart cannot be changed.');
+
+            $requestHash = hash('sha256', json_encode([(int) $cart->branch_id, $items], JSON_THROW_ON_ERROR));
+            $workspace->records('sale_carts')->where('id', $sale)->update([
+                'items' => json_encode($items, JSON_THROW_ON_ERROR),
+                'request_hash' => $requestHash,
+                'approved_prices' => '{}',
+                'price_approved_by' => null,
+                'price_approved_at' => null,
+                'updated_at' => now(),
+            ]);
+            $request->attributes->set('audit_details', ['item_count' => count($items)]);
+
+            return response()->json($this->cartResponse(
+                $workspace->records('sale_carts')->where('id', $sale)->firstOrFail(),
+            ));
+        }, 3);
+    }
+
+    public function discountCart(Request $request, Workspace $workspace, int $sale)
+    {
+        $workspace->authorize(Workspace::MANAGERS);
+        $data = $request->validate(['discount_minor' => 'required|integer|between:0,100000000000']);
+
+        return DB::transaction(function () use ($request, $workspace, $sale, $data) {
+            $cart = $workspace->records('sale_carts')->where('id', $sale)->lockForUpdate()->firstOrFail();
+            abort_if($cart->state !== 'draft', 409, 'A completed cart cannot be changed.');
+            $items = json_decode($cart->items, true, flags: JSON_THROW_ON_ERROR);
+            if ($items === [] && $data['discount_minor'] > 0) {
+                throw ValidationException::withMessages(['discount_minor' => 'Add items before applying a discount.']);
+            }
+            $workspace->records('sale_carts')->where('id', $sale)->update([
+                'discount_minor' => $data['discount_minor'],
+                'updated_at' => now(),
+            ]);
+            $request->attributes->set('audit_details', ['discount_minor' => (int) $data['discount_minor']]);
+
+            return response()->json($this->cartResponse(
+                $workspace->records('sale_carts')->where('id', $sale)->firstOrFail(),
+            ));
+        }, 3);
+    }
+
+    public function overrideCartPrice(Request $request, Workspace $workspace, int $sale)
+    {
+        $workspace->authorize(Workspace::MANAGERS);
+        $data = $request->validate([
+            'product_id' => 'required|integer',
+            'price_minor' => 'required|integer|between:0,1000000000',
+            'reason' => 'required|string|max:255',
+        ]);
+
+        return DB::transaction(function () use ($request, $workspace, $sale, $data) {
+            $cart = $workspace->records('sale_carts')->where('id', $sale)->lockForUpdate()->firstOrFail();
+            abort_if($cart->state !== 'draft', 409, 'A completed cart cannot be changed.');
+            $items = collect(json_decode($cart->items, true, flags: JSON_THROW_ON_ERROR));
+            abort_unless($items->contains(fn (array $item) => (int) $item['product_id'] === (int) $data['product_id']), 404);
+            $prices = json_decode($cart->approved_prices, true, flags: JSON_THROW_ON_ERROR);
+            $prices[(string) $data['product_id']] = (int) $data['price_minor'];
+            $workspace->records('sale_carts')->where('id', $sale)->update([
+                'approved_prices' => json_encode($prices, JSON_THROW_ON_ERROR),
+                'price_approved_by' => $workspace->user->id,
+                'price_approved_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $request->attributes->set('audit_details', [
+                'product_id' => (int) $data['product_id'],
+                'price_minor' => (int) $data['price_minor'],
+                'reason' => $data['reason'],
+            ]);
+
+            return response()->json($this->cartResponse(
+                $workspace->records('sale_carts')->where('id', $sale)->firstOrFail(),
+            ));
+        }, 3);
+    }
+
+    public function completeCart(
+        Request $request,
+        Workspace $workspace,
+        InventoryController $inventory,
+        PaymentsController $payments,
+        int $sale,
+    ) {
+        $workspace->authorize(Workspace::SALES);
+        $completion = $request->validate([
+            'idempotency_key' => 'required|uuid',
+            'shift_id' => ['sometimes', 'required', 'integer', $workspace->exists('register_shifts')],
+            'customer_id' => ['nullable', 'integer', $workspace->exists('customers')],
+            'customer' => 'nullable|array:name,phone,email',
+            'customer.name' => 'nullable|string|max:160',
+            'customer.phone' => 'nullable|string|max:60',
+            'customer.email' => 'nullable|email|max:255',
+            'email_receipt' => 'sometimes|boolean',
+            'loyalty_points_redeemed' => 'sometimes|integer|between:0,100000000000',
+            'method' => ['required_without:tenders', 'prohibited_with:tenders', Rule::in([...self::TENDER_METHODS, 'credit'])],
+            'reference' => 'nullable|string|max:160',
+            'gift_card_code' => 'required_if:method,gift_card|prohibited_unless:method,gift_card|string|max:64',
+            'tenders' => 'required_without:method|prohibited_with:method|array|list|min:1|max:5',
+            'tenders.*' => 'required|array:method,amount_minor,reference,gift_card_code',
+            'tenders.*.method' => ['required', Rule::in([...self::TENDER_METHODS, 'credit'])],
+            'tenders.*.amount_minor' => 'required|integer|between:1,2000000000000000',
+            'tenders.*.reference' => 'nullable|string|max:160',
+            'tenders.*.gift_card_code' => 'nullable|string|max:64',
+        ]);
+
+        return DB::transaction(function () use ($request, $workspace, $inventory, $payments, $sale, $completion) {
+            $cart = $workspace->records('sale_carts')->where('id', $sale)->lockForUpdate()->firstOrFail();
+            $this->authorizeCartMutation($workspace, $cart);
+            $completionHash = hash('sha256', json_encode($completion, JSON_THROW_ON_ERROR));
+            if ($cart->state === 'completed') {
+                abort_unless(
+                    $cart->completion_key === $completion['idempotency_key']
+                        && hash_equals($cart->completion_hash, $completionHash),
+                    409,
+                    'The cart has already been completed with different payment details.',
+                );
+
+                return response()->json($this->receipt(
+                    $workspace,
+                    $workspace->operations('sales')->where('id', $cart->sale_id)->firstOrFail(),
+                ));
+            }
+            abort_if($cart->state !== 'draft', 409, 'This cart cannot be completed.');
+            $payload = $completion + [
+                'branch_id' => (int) $cart->branch_id,
+                'register_id' => $cart->register_id === null ? null : (int) $cart->register_id,
+                'device_id' => $request->input('device_id'),
+                'items' => json_decode($cart->items, true, flags: JSON_THROW_ON_ERROR),
+                'discount_minor' => (int) $cart->discount_minor,
+            ];
+            $checkoutRequest = Request::create('/api/v1/sales/checkout', 'POST', $payload);
+            $checkoutRequest->setUserResolver(fn () => $workspace->user);
+            $response = $this->checkout(
+                $checkoutRequest,
+                new Workspace($checkoutRequest),
+                $inventory,
+                $payments,
+                approvedPrices: json_decode($cart->approved_prices, true, flags: JSON_THROW_ON_ERROR),
+            );
+            $saleRecord = $response->getData(true);
+            $workspace->records('sale_carts')->where('id', $sale)->update([
+                'state' => 'completed',
+                'completion_key' => $completion['idempotency_key'],
+                'completion_hash' => $completionHash,
+                'sale_id' => $saleRecord['id'],
+                'updated_at' => now(),
+            ]);
+            $request->attributes->set('audit_subject_id', (int) $saleRecord['id']);
+            $request->attributes->set('audit_branch_id', (int) $cart->branch_id);
+            $request->attributes->set('audit_details', ['receipt_number' => $saleRecord['receipt_number']]);
+
+            return response()->json($saleRecord, $response->getStatusCode());
+        }, 3);
+    }
+
+    public function sync(Request $request, Workspace $workspace, InventoryController $inventory, PaymentsController $payments)
+    {
+        $workspace->authorize(Workspace::SALES);
+        $data = $request->validate([
+            'sales' => 'required|array|list|min:1|max:50',
+            'sales.*' => 'required|array',
+            'sales.*.client_uuid' => 'required|uuid',
+            'sales.*.branch_id' => 'required|integer',
+            'sales.*.device_id' => 'nullable|string|max:120',
+            'sales.*.register_id' => ['sometimes', 'required', 'integer', $workspace->exists('registers')],
+            'sales.*.shift_id' => ['sometimes', 'required', 'integer', $workspace->exists('register_shifts')],
+            'sales.*.items' => 'required|array|list|min:1|max:100',
+            'sales.*.items.*' => 'required|array:product_id,quantity',
+            'sales.*.items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
+            'sales.*.items.*.quantity' => 'required|integer|between:1,10000',
+            'sales.*.method' => ['required_without:sales.*.tenders', Rule::in([...self::TENDER_METHODS, 'credit'])],
+            'sales.*.tenders' => 'required_without:sales.*.method|array|list|min:1|max:5',
+        ]);
+        $results = [];
+        foreach ($data['sales'] as $offlineSale) {
+            $payload = $offlineSale;
+            $payload['idempotency_key'] = $offlineSale['client_uuid'];
+            unset($payload['client_uuid']);
+            $syncRequest = Request::create('/api/v1/sales/checkout', 'POST', $payload);
+            $syncRequest->setUserResolver(fn () => $workspace->user);
+            try {
+                $response = $this->checkout(
+                    $syncRequest,
+                    new Workspace($syncRequest),
+                    $inventory,
+                    $payments,
+                );
+                $results[] = [
+                    'client_uuid' => $offlineSale['client_uuid'],
+                    'sync_status' => 'synced',
+                    'sale' => $response->getData(true),
+                ];
+            } catch (ValidationException $exception) {
+                $results[] = [
+                    'client_uuid' => $offlineSale['client_uuid'],
+                    'sync_status' => 'conflict',
+                    'errors' => $exception->errors(),
+                ];
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
+                if (! in_array($exception->getStatusCode(), [404, 409, 422], true)) {
+                    throw $exception;
+                }
+                $results[] = [
+                    'client_uuid' => $offlineSale['client_uuid'],
+                    'sync_status' => 'conflict',
+                    'message' => $exception->getMessage(),
+                ];
+            }
+        }
+
+        return response()->json(['sales' => $results]);
+    }
+
     public function checkout(
         Request $request,
         Workspace $workspace,
         InventoryController $inventory,
         PaymentsController $payments,
         bool $providerSettlement = false,
+        array $approvedPrices = [],
     )
     {
         $workspace->authorize(Workspace::SALES);
         $data = $request->validate([
             'idempotency_key' => 'required|uuid',
             'branch_id' => 'required|integer',
+            'register_id' => ['sometimes', 'nullable', 'integer', $workspace->exists('registers')],
+            'device_id' => 'sometimes|nullable|string|max:120',
             'shift_id' => ['sometimes', 'required', 'integer', $workspace->exists('register_shifts')],
             'customer_id' => ['nullable', 'integer', $workspace->exists('customers')],
             'customer' => 'nullable|array:name,phone,email',
@@ -130,6 +428,9 @@ class SalesController
         }
         $hashData[] = (int) ($data['discount_minor'] ?? 0);
         $hashData[] = (int) ($data['loyalty_points_redeemed'] ?? 0);
+        $hashData[] = $approvedPrices;
+        $hashData[] = isset($data['register_id']) ? (int) $data['register_id'] : null;
+        $hashData[] = $data['device_id'] ?? null;
         if (isset($data['shift_id'])) {
             $hashData[] = (int) $data['shift_id'];
         }
@@ -138,7 +439,7 @@ class SalesController
         }
         $hash = hash('sha256', json_encode($hashData, JSON_THROW_ON_ERROR));
 
-        return DB::transaction(function () use ($workspace, $inventory, $payments, $data, $branch, $hash) {
+        return DB::transaction(function () use ($workspace, $inventory, $payments, $data, $branch, $hash, $providerSettlement, $approvedPrices) {
             $shop = DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->first();
             if (! $providerSettlement && $workspace->records('payment_intents')
                 ->where('idempotency_key', $data['idempotency_key'])->exists()) {
@@ -160,43 +461,85 @@ class SalesController
                     409,
                     'The shift is not open for this user and branch.',
                 );
+                if (isset($data['register_id'])) {
+                    abort_unless((int) $shift->register_id === (int) $data['register_id'], 409, 'The register does not match the active shift.');
+                }
             } elseif ($workspace->records('registers')->where('branch_id', $branch)->where('active', true)->exists()) {
                 throw ValidationException::withMessages(['shift_id' => 'An open register shift is required for checkout at this branch.']);
+            }
+            $registerId = $shift?->register_id ?? (isset($data['register_id']) ? (int) $data['register_id'] : null);
+            if ($registerId !== null) {
+                $this->assertRegisterForSale($workspace, $branch, $registerId);
             }
 
             $products = $workspace->records('products')->whereIn('id', array_column($data['items'], 'product_id'))->get()->keyBy('id');
             $items = [];
-            $subtotal = 0;
+            $grossSubtotal = 0;
             foreach ($data['items'] as $item) {
                 $product = $products[$item['product_id']];
-                $lineTotal = $product->price_minor * $item['quantity'];
-                $subtotal += $lineTotal;
+                abort_if(! $product->active, 409, "Product {$product->id} is inactive.");
+                $unitPrice = $approvedPrices[(string) $product->id] ?? (int) $product->price_minor;
+                $lineTotal = $unitPrice * $item['quantity'];
+                $grossSubtotal += $lineTotal;
                 $items[] = $item + [
                     'name' => $product->name,
                     'sku' => $product->sku,
                     'category' => $product->category,
-                    'price_minor' => $product->price_minor,
+                    'price_minor' => $unitPrice,
                     'cost_minor' => $product->cost_minor,
                     'total_minor' => $lineTotal,
+                    'tax_bps' => $product->tax_bps === null ? (int) $shop->tax_bps : (int) $product->tax_bps,
+                    'tax_inclusive' => (bool) $product->tax_inclusive,
+                    'unit' => $product->unit,
+                    'variant' => $product->variant,
                 ];
             }
             $discount = (int) ($data['discount_minor'] ?? 0);
-            if ($discount > $subtotal) {
+            if ($discount > $grossSubtotal) {
                 throw ValidationException::withMessages(['discount_minor' => 'The discount cannot exceed the item subtotal.']);
             }
             $pointsRedeemed = (int) ($data['loyalty_points_redeemed'] ?? 0);
             $loyaltyDiscount = $pointsRedeemed;
-            if ($loyaltyDiscount > $subtotal - $discount) {
+            if ($loyaltyDiscount > $grossSubtotal - $discount) {
                 throw ValidationException::withMessages(['loyalty_points_redeemed' => 'The redemption cannot exceed the discounted item subtotal.']);
             }
-            $this->allocateDiscount($items, $discount, $subtotal, 'discount_minor');
-            $this->allocateDiscount($items, $loyaltyDiscount, $subtotal - $discount, 'loyalty_discount_minor');
+            $this->allocateDiscount($items, $discount, $grossSubtotal, 'discount_minor');
+            $this->allocateDiscount($items, $loyaltyDiscount, $grossSubtotal - $discount, 'loyalty_discount_minor');
+            $subtotal = 0;
+            $discount = 0;
+            $loyaltyDiscount = 0;
+            $tax = 0;
+            $total = 0;
+            foreach ($items as &$item) {
+                $rate = (int) $item['tax_bps'];
+                $inclusive = $item['tax_inclusive'];
+                $baseGross = (int) $item['total_minor'];
+                $afterManualGross = $baseGross - (int) $item['discount_minor'];
+                $afterDiscountGross = (int) $item['discounted_total_minor'];
+                $baseNet = $inclusive ? $this->netOfInclusiveTax($baseGross, $rate) : $baseGross;
+                $afterManualNet = $inclusive ? $this->netOfInclusiveTax($afterManualGross, $rate) : $afterManualGross;
+                $afterDiscountNet = $inclusive ? $this->netOfInclusiveTax($afterDiscountGross, $rate) : $afterDiscountGross;
+                $lineDiscount = $baseNet - $afterManualNet;
+                $lineLoyaltyDiscount = $afterManualNet - $afterDiscountNet;
+                $lineTax = $inclusive
+                    ? $afterDiscountGross - $afterDiscountNet
+                    : $this->taxFor($afterDiscountNet, $rate);
+                $lineTotal = $inclusive ? $afterDiscountGross : $afterDiscountNet + $lineTax;
+                $item['discount_minor'] = $lineDiscount;
+                $item['loyalty_discount_minor'] = $lineLoyaltyDiscount;
+                $item['discounted_total_minor'] = $afterDiscountNet;
+                $item['tax_minor'] = $lineTax;
+                $item['final_total_minor'] = $lineTotal;
+                $subtotal += $baseNet;
+                $discount += $lineDiscount;
+                $loyaltyDiscount += $lineLoyaltyDiscount;
+                $tax += $lineTax;
+                $total += $lineTotal;
+            }
+            unset($item);
             $taxableSubtotal = $subtotal - $discount - $loyaltyDiscount;
             $pointsEarned = intdiv($taxableSubtotal, 100);
             $this->allocatePoints($items, $pointsEarned, $taxableSubtotal);
-            $tax = intdiv($taxableSubtotal, 10000) * $shop->tax_bps
-                + intdiv(($taxableSubtotal % 10000) * $shop->tax_bps + 5000, 10000);
-            $total = $taxableSubtotal + $tax;
             $tenders = $data['tenders'] ?? [[
                 'method' => $data['method'],
                 'amount_minor' => $total,
