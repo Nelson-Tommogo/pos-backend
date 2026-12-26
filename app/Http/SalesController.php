@@ -484,67 +484,52 @@ class SalesController
 
             $products = $workspace->records('products')->whereIn('id', array_column($data['items'], 'product_id'))->get()->keyBy('id');
             $items = [];
-            $grossSubtotal = 0;
+            $subtotal = 0;
             foreach ($data['items'] as $item) {
                 $product = $products[$item['product_id']];
                 abort_if(! $product->active, 409, "Product {$product->id} is inactive.");
                 $unitPrice = $approvedPrices[(string) $product->id] ?? (int) $product->price_minor;
-                $lineTotal = $unitPrice * $item['quantity'];
-                $grossSubtotal += $lineTotal;
+                $grossLineTotal = $unitPrice * $item['quantity'];
+                $taxBps = $product->tax_bps === null ? (int) $shop->tax_bps : (int) $product->tax_bps;
+                $lineSubtotal = $product->tax_inclusive
+                    ? $this->netOfInclusiveTax($grossLineTotal, $taxBps)
+                    : $grossLineTotal;
+                $subtotal += $lineSubtotal;
                 $items[] = $item + [
                     'name' => $product->name,
                     'sku' => $product->sku,
                     'category' => $product->category,
                     'price_minor' => $unitPrice,
                     'cost_minor' => $product->cost_minor,
-                    'total_minor' => $lineTotal,
-                    'tax_bps' => $product->tax_bps === null ? (int) $shop->tax_bps : (int) $product->tax_bps,
+                    'total_minor' => $lineSubtotal,
+                    'gross_total_minor' => $grossLineTotal,
+                    'tax_bps' => $taxBps,
                     'tax_inclusive' => (bool) $product->tax_inclusive,
                     'unit' => $product->unit,
                     'variant' => $product->variant,
                 ];
             }
             $discount = (int) ($data['discount_minor'] ?? 0);
-            if ($discount > $grossSubtotal) {
+            if ($discount > $subtotal) {
                 throw ValidationException::withMessages(['discount_minor' => 'The discount cannot exceed the item subtotal.']);
             }
             $pointsRedeemed = (int) ($data['loyalty_points_redeemed'] ?? 0);
             $loyaltyDiscount = $pointsRedeemed;
-            if ($loyaltyDiscount > $grossSubtotal - $discount) {
+            if ($loyaltyDiscount > $subtotal - $discount) {
                 throw ValidationException::withMessages(['loyalty_points_redeemed' => 'The redemption cannot exceed the discounted item subtotal.']);
             }
-            $this->allocateDiscount($items, $discount, $grossSubtotal, 'discount_minor');
-            $this->allocateDiscount($items, $loyaltyDiscount, $grossSubtotal - $discount, 'loyalty_discount_minor');
-            $subtotal = 0;
-            $discount = 0;
-            $loyaltyDiscount = 0;
+            $this->allocateDiscount($items, $discount, $subtotal, 'discount_minor');
+            $this->allocateDiscount($items, $loyaltyDiscount, $subtotal - $discount, 'loyalty_discount_minor');
             $tax = 0;
             $total = 0;
             foreach ($items as &$item) {
                 $rate = (int) $item['tax_bps'];
-                $inclusive = $item['tax_inclusive'];
-                $baseGross = (int) $item['total_minor'];
-                $afterManualGross = $baseGross - (int) $item['discount_minor'];
-                $afterDiscountGross = (int) $item['discounted_total_minor'];
-                $baseNet = $inclusive ? $this->netOfInclusiveTax($baseGross, $rate) : $baseGross;
-                $afterManualNet = $inclusive ? $this->netOfInclusiveTax($afterManualGross, $rate) : $afterManualGross;
-                $afterDiscountNet = $inclusive ? $this->netOfInclusiveTax($afterDiscountGross, $rate) : $afterDiscountGross;
-                $lineDiscount = $baseNet - $afterManualNet;
-                $lineLoyaltyDiscount = $afterManualNet - $afterDiscountNet;
-                $lineTax = $inclusive
-                    ? $afterDiscountGross - $afterDiscountNet
-                    : $this->taxFor($afterDiscountNet, $rate);
-                $lineTotal = $inclusive ? $afterDiscountGross : $afterDiscountNet + $lineTax;
-                $item['discount_minor'] = $lineDiscount;
-                $item['loyalty_discount_minor'] = $lineLoyaltyDiscount;
-                $item['discounted_total_minor'] = $afterDiscountNet;
+                $lineSubtotal = (int) $item['discounted_total_minor'];
+                $lineTax = $this->taxFor($lineSubtotal, $rate);
                 $item['tax_minor'] = $lineTax;
-                $item['final_total_minor'] = $lineTotal;
-                $subtotal += $baseNet;
-                $discount += $lineDiscount;
-                $loyaltyDiscount += $lineLoyaltyDiscount;
+                $item['final_total_minor'] = $lineSubtotal + $lineTax;
                 $tax += $lineTax;
-                $total += $lineTotal;
+                $total += $lineSubtotal + $lineTax;
             }
             unset($item);
             $taxableSubtotal = $subtotal - $discount - $loyaltyDiscount;
