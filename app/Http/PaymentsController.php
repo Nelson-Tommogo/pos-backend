@@ -61,6 +61,9 @@ class PaymentsController
             $saleRecord = $workspace->operations('sales')->where('id', $sale)->lockForUpdate()->firstOrFail();
             $creditDue = (int) $workspace->operations('payments')->where('sale_id', $sale)
                 ->where('method', 'credit')->where('status', 'confirmed')->sum('amount_minor');
+            $creditRefunds = (int) $workspace->operations('sale_returns')->where('sale_id', $sale)
+                ->where('refund_method', 'credit')->sum('total_minor');
+            $creditDue -= $creditRefunds;
             $settledOrPending = (int) $workspace->operations('payments')->where('sale_id', $sale)
                 ->where('method', '<>', 'credit')->whereIn('status', ['pending', 'confirmed'])
                 ->sum('amount_minor');
@@ -77,6 +80,13 @@ class PaymentsController
                     409,
                     'The shift is not open for this user and sale branch.',
                 );
+            } else {
+                $shift = $workspace->operations('register_shifts')->where('user_id', $workspace->user->id)
+                    ->where('branch_id', $saleRecord->branch_id)->whereNull('closed_at')->lockForUpdate()->first();
+                if ($data['method'] === 'cash' && $shift === null
+                    && $workspace->records('registers')->where('branch_id', $saleRecord->branch_id)->where('active', true)->exists()) {
+                    throw ValidationException::withMessages(['shift_id' => 'An open register shift is required for a cash payment at this branch.']);
+                }
             }
 
             $amount = (int) $data['amount_minor'];
