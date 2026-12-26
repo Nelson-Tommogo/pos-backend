@@ -10,6 +10,54 @@ use Illuminate\Validation\ValidationException;
 
 class ReportsController
 {
+    public function today(Request $request): array
+    {
+        $zone = $request->validate(['timezone' => 'sometimes|required|timezone'])['timezone'] ?? 'Africa/Nairobi';
+        $today = CarbonImmutable::today($zone)->toDateString();
+        $request->merge(['from' => $today, 'to' => $today, 'timezone' => $zone]);
+
+        return $this->index($request);
+    }
+
+    public function sales(Request $request): array
+    {
+        $request->validate([
+            'from' => 'required|date_format:Y-m-d',
+            'to' => 'required|date_format:Y-m-d',
+            'timezone' => 'sometimes|required|timezone',
+        ]);
+
+        return $this->index($request);
+    }
+
+    public function topProducts(Request $request): array
+    {
+        $report = $this->index($request);
+        if ($request->user()->role === 'platform_admin') {
+            return [
+                'shops' => array_map(
+                    fn (array $shop) => [
+                        'shop_id' => $shop['shop_id'],
+                        'shop_name' => $shop['shop_name'],
+                        'currency' => $shop['currency'],
+                        'products' => $shop['top_products'],
+                    ],
+                    $report['shops'],
+                ),
+            ];
+        }
+
+        return ['products' => $report['top_products']];
+    }
+
+    public function shift(Request $request, RegisterController $registers, int $shift)
+    {
+        $workspace = new Workspace($request);
+        $workspace->authorizeRead(Workspace::MANAGERS);
+
+        return $registers->report($workspace, $shift);
+    }
+
     public function index(Request $request): array
     {
         $isPlatformAdmin = $request->user()->role === 'platform_admin';
@@ -119,7 +167,8 @@ class ReportsController
 
         SaleFilters::apply($sales, $data, $workspace);
         SaleFilters::apply($returnSales, $data, $workspace);
-        $salePayments = (clone $payments)->where('kind', 'sale')->whereIn('sale_id', (clone $sales)->select('id'));
+        $salePayments = (clone $payments)->where('kind', 'sale')->where('status', 'confirmed')
+            ->whereIn('sale_id', (clone $sales)->select('id'));
         $repayments = $payments->where('kind', 'repayment');
         if (isset($data['customer_id'])) {
             $repayments->where('customer_id', $data['customer_id']);
