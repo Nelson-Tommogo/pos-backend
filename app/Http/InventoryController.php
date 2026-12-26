@@ -41,8 +41,9 @@ class InventoryController
     {
         $workspace->authorize(Workspace::STOCK);
         $workspace->branch($branch);
-        abort_unless($workspace->records('products')->where('id', $product)->exists(), 404);
-        $data = $request->validate(['reorder_level' => 'required|integer|between:0,1000000']);
+        $productRecord = $workspace->records('products')->where('id', $product)->firstOrFail();
+        $data = $request->validate(['reorder_level' => 'required|numeric|between:0,1000000']);
+        $data['reorder_level'] = $this->normalizeQuantity($data['reorder_level'], $productRecord->unit === 'piece');
         $key = $this->key($workspace, $branch, $product);
         DB::transaction(function () use ($workspace, $branch, $product, $key, $data): void {
             DB::table('inventory')->insertOrIgnore($key);
@@ -84,15 +85,20 @@ class InventoryController
         $data = $request->validate([
             'branch_id' => 'required|integer',
             'product_id' => ['required', 'integer', $workspace->exists('products')],
-            'delta' => 'required|integer|between:-1000000,1000000|not_in:0',
+            'delta' => 'required|numeric|between:-1000000,1000000|not_in:0',
             'note' => 'required|string|max:255',
         ]);
         $branch = $workspace->branch($data['branch_id']);
+        $product = $workspace->records('products')->where('id', $data['product_id'])->firstOrFail();
+        $data['delta'] = $this->normalizeQuantity($data['delta'], $product->unit === 'piece');
 
         return DB::transaction(function () use ($request, $workspace, $branch, $data) {
             $movement = $this->move($workspace, $branch, $data['product_id'], $data['delta'], 'adjustment', note: $data['note']);
 
-            $request->attributes->set('audit_details', ['movement_id' => $movement, 'delta' => (int) $data['delta']]);
+            $request->attributes->set('audit_details', [
+                'movement_id' => $movement,
+                'delta' => $this->quantityValue($data['delta']),
+            ]);
 
             return $this->show($workspace, $branch, $data['product_id']);
         }, 3);
@@ -105,11 +111,13 @@ class InventoryController
             'from_branch_id' => 'required|integer',
             'to_branch_id' => 'required|integer|different:from_branch_id',
             'product_id' => ['required', 'integer', $workspace->exists('products')],
-            'quantity' => 'required|integer|between:1,1000000',
+            'quantity' => 'required|numeric|gt:0|lte:1000000',
             'note' => 'nullable|string|max:255',
         ]);
         $from = $workspace->branch($data['from_branch_id']);
         $to = $workspace->branch($data['to_branch_id']);
+        $product = $workspace->records('products')->where('id', $data['product_id'])->firstOrFail();
+        $data['quantity'] = $this->normalizeQuantity($data['quantity'], $product->unit === 'piece');
         if ($from === $to) {
             throw ValidationException::withMessages(['to_branch_id' => 'Choose a different destination branch.']);
         }
@@ -124,7 +132,7 @@ class InventoryController
                 'movement_id' => $out,
                 'destination_movement_id' => $in,
                 'destination_branch_id' => $to,
-                'quantity' => (int) $data['quantity'],
+                'quantity' => $this->quantityValue($data['quantity']),
             ]);
         }, 3);
 
@@ -196,12 +204,34 @@ class InventoryController
     {
         foreach (['quantity', 'reorder_level', 'reserved_quantity', 'available_quantity'] as $field) {
             if (isset($inventory->{$field})) {
-                $number = round((float) $inventory->{$field}, 3);
-                $inventory->{$field} = $number === (float) (int) $number ? (int) $number : $number;
+                $inventory->{$field} = $this->quantityValue($inventory->{$field});
             }
         }
 
         return $inventory;
+    }
+
+    private function quantityValue(int|float|string $quantity): int|float
+    {
+        $number = round((float) $quantity, 3);
+
+        return $number === (float) (int) $number ? (int) $number : $number;
+    }
+
+    private function normalizeQuantity(int|float|string $value, bool $wholeNumber): string
+    {
+        $decimal = (string) $value;
+        if (preg_match('/\A(-?)([0-9]+)(?:\.([0-9]{1,3}))?\z/D', $decimal, $matches) !== 1) {
+            throw ValidationException::withMessages(['quantity' => 'Stock values must have at most three decimal places.']);
+        }
+        $fraction = (int) str_pad($matches[3] ?? '', 3, '0');
+        if ($wholeNumber && $fraction !== 0) {
+            throw ValidationException::withMessages(['quantity' => 'Piece-count stock must be a whole number.']);
+        }
+        $formatted = intdiv((int) $matches[2] * 1000 + $fraction, 1000)
+            .'.'.str_pad((string) $fraction, 3, '0', STR_PAD_LEFT);
+
+        return ($matches[1] ?? '') === '-' ? '-'.$formatted : $formatted;
     }
 
     private function key(Workspace $workspace, int $branch, int $product): array

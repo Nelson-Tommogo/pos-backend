@@ -28,7 +28,7 @@ class PurchasesController
             'items' => "$required|array|list|min:1|max:100",
             'items.*' => 'required|array:product_id,quantity,cost_minor',
             'items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
-            'items.*.quantity' => 'required|integer|between:1,1000000',
+            'items.*.quantity' => 'required|numeric|gt:0|lte:1000000',
             'items.*.cost_minor' => 'required|integer|between:0,1000000000',
         ]);
         if (isset($data['branch_id'])) {
@@ -36,6 +36,25 @@ class PurchasesController
         }
         if (isset($data['items'])) {
             usort($data['items'], fn ($a, $b) => $a['product_id'] <=> $b['product_id']);
+            foreach ($data['items'] as &$item) {
+                $product = $workspace->records('products')->where('id', $item['product_id'])->firstOrFail();
+                $quantity = (string) $item['quantity'];
+                if (preg_match('/\A([0-9]+)(?:\.([0-9]{1,3}))?\z/D', $quantity, $matches) !== 1) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'items' => 'Purchase quantities must have at most three decimal places.',
+                    ]);
+                }
+                $fraction = (int) str_pad($matches[2] ?? '', 3, '0');
+                if ($product->unit === 'piece' && $fraction !== 0) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'items' => 'Piece-count purchase quantities must be whole numbers.',
+                    ]);
+                }
+                $item['quantity'] = $fraction === 0
+                    ? (int) $matches[1]
+                    : $matches[1].'.'.str_pad((string) $fraction, 3, '0', STR_PAD_LEFT);
+            }
+            unset($item);
             $data['items'] = json_encode($data['items'], JSON_THROW_ON_ERROR);
         }
 
@@ -66,6 +85,10 @@ class PurchasesController
             $purchase = $this->purchase((clone $query)->lockForUpdate()->firstOrFail());
             if ($purchase->received_at === null) {
                 foreach ($purchase->items as $item) {
+                    $product = $workspace->records('products')->where('id', $item->product_id)->firstOrFail();
+                    if (! $product->track_stock) {
+                        continue;
+                    }
                     $inventory->move($workspace, $purchase->branch_id, $item->product_id, $item->quantity, 'purchase', $id);
                 }
                 $query->update(['received_at' => now()]);
