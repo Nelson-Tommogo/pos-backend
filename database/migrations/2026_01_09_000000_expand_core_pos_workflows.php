@@ -17,7 +17,7 @@ ALTER TABLE products ADD COLUMN variants jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE products ADD COLUMN active boolean NOT NULL DEFAULT true;
 ALTER TABLE products ADD COLUMN low_stock_threshold integer NOT NULL DEFAULT 0 CHECK (low_stock_threshold >= 0);
 CREATE INDEX products_name_prefix_idx ON products (lower(name) text_pattern_ops);
-CREATE INDEX products_barcode_lookup_idx ON products (shop_id, barcode) WHERE barcode IS NOT NULL;
+CREATE INDEX products_sku_prefix_idx ON products (lower(sku) text_pattern_ops);
 
 ALTER TABLE sales ADD COLUMN receipt_number varchar(48);
 ALTER TABLE sales ADD COLUMN register_id bigint;
@@ -156,7 +156,7 @@ DROP TABLE sale_carts, receipt_counters;
 DROP INDEX sales_receipt_number_unique;
 ALTER TABLE sales DROP CONSTRAINT sales_register_fk, DROP COLUMN finalized_at, DROP COLUMN sync_status,
     DROP COLUMN device_id, DROP COLUMN register_id, DROP COLUMN receipt_number;
-DROP INDEX products_barcode_lookup_idx;
+DROP INDEX products_sku_prefix_idx;
 DROP INDEX products_name_prefix_idx;
 ALTER TABLE products DROP COLUMN low_stock_threshold, DROP COLUMN active, DROP COLUMN variants,
     DROP COLUMN unit, DROP COLUMN tax_inclusive, DROP COLUMN tax_bps;

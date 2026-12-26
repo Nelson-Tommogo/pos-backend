@@ -153,6 +153,40 @@ class PaymentsController
         }, 3);
     }
 
+    public function failForSale(Request $request, Workspace $workspace, int $sale, int $paymentId)
+    {
+        $workspace->authorize(Workspace::SALES);
+        $data = $request->validate(['idempotency_key' => 'required|uuid']);
+        $hash = hash('sha256', json_encode([$sale, $paymentId, 'failed'], JSON_THROW_ON_ERROR));
+
+        return DB::transaction(function () use ($workspace, $sale, $paymentId, $data, $hash) {
+            DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
+            $payment = $workspace->operations('payments')->where('sale_id', $sale)->where('id', $paymentId)
+                ->lockForUpdate()->firstOrFail();
+            $requestRecord = DB::table('sale_payment_requests')->where('shop_id', $workspace->shop)
+                ->where('sale_id', $sale)->where('payment_id', $paymentId)->lockForUpdate()->firstOrFail();
+            if ($requestRecord->confirmation_key !== null) {
+                abort_unless(
+                    $requestRecord->confirmation_key === $data['idempotency_key']
+                        && hash_equals($requestRecord->confirmation_hash, $hash)
+                        && $payment->status === 'failed',
+                    409,
+                    'This payment already has a different final state.',
+                );
+
+                return response()->json($payment);
+            }
+            abort_unless($payment->status === 'pending', 409, 'Only pending payments can be failed.');
+            DB::table('sale_payment_requests')->where('id', $requestRecord->id)->update([
+                'confirmation_key' => $data['idempotency_key'],
+                'confirmation_hash' => $hash,
+            ]);
+            $workspace->operations('payments')->where('id', $paymentId)->update(['status' => 'failed']);
+
+            return response()->json($workspace->operations('payments')->where('id', $paymentId)->firstOrFail());
+        }, 3);
+    }
+
     public function refundForSale(Request $request, Workspace $workspace, int $sale, int $paymentId)
     {
         $workspace->authorize(Workspace::MANAGERS);

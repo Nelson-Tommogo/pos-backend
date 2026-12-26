@@ -42,6 +42,7 @@ class ReturnsController
             (int) $sale,
             (int) $data['shift_id'],
             $data['refund_method'],
+            (int) ($data['payment_id'] ?? 0),
             $data['reference'] ?? null,
             (bool) ($data['restock'] ?? false),
             $data['note'] ?? null,
@@ -310,7 +311,13 @@ class ReturnsController
         }, 3);
     }
 
-    public function fullRefund(Request $request, Workspace $workspace, InventoryController $inventory, int $sale)
+    public function fullRefund(
+        Request $request,
+        Workspace $workspace,
+        InventoryController $inventory,
+        PaymentsController $payments,
+        int $sale,
+    )
     {
         $workspace->authorize(Workspace::MANAGERS);
         $data = $request->validate([
@@ -321,30 +328,54 @@ class ReturnsController
             'reference' => 'nullable|string|max:160',
             'note' => 'nullable|string|max:255',
         ]);
-        $original = $workspace->operations('sales')->where('id', $sale)->firstOrFail();
-        $returned = DB::table('sale_return_items')->where('shop_id', $workspace->shop)->where('sale_id', $sale)
-            ->select('product_id')->selectRaw('sum(quantity)::integer AS quantity')->groupBy('product_id')
-            ->get()->keyBy('product_id');
-        $items = [];
-        foreach (json_decode($original->items, true, flags: JSON_THROW_ON_ERROR) as $line) {
-            $remaining = (int) $line['quantity'] - (int) ($returned->get($line['product_id'])->quantity ?? 0);
-            if ($remaining > 0) {
-                $items[] = ['product_id' => (int) $line['product_id'], 'quantity' => $remaining];
+        return DB::transaction(function () use ($request, $workspace, $inventory, $payments, $sale, $data) {
+            $original = $workspace->operations('sales')->where('id', $sale)->lockForUpdate()->firstOrFail();
+            $returned = DB::table('sale_return_items')->where('shop_id', $workspace->shop)->where('sale_id', $sale)
+                ->select('product_id')->selectRaw('sum(quantity)::integer AS quantity')->groupBy('product_id')
+                ->get()->keyBy('product_id');
+            $items = [];
+            foreach (json_decode($original->items, true, flags: JSON_THROW_ON_ERROR) as $line) {
+                $remaining = (int) $line['quantity'] - (int) ($returned->get($line['product_id'])->quantity ?? 0);
+                if ($remaining > 0) {
+                    $items[] = ['product_id' => (int) $line['product_id'], 'quantity' => $remaining];
+                }
             }
-        }
-        if ($items === []) {
-            throw ValidationException::withMessages(['sale' => 'This sale has no remaining items to refund.']);
-        }
-        $payload = $data + ['restock' => true, 'items' => $items];
-        $refundRequest = Request::create('/api/v1/sales/'.$sale.'/returns', 'POST', $payload);
-        $refundRequest->setUserResolver(fn () => $workspace->user);
-        $response = $this->create($refundRequest, new Workspace($refundRequest), $inventory, $sale);
-        $refund = $response->getData(true);
-        $request->attributes->set('audit_subject_id', (int) $refund['id']);
-        $request->attributes->set('audit_branch_id', (int) $original->branch_id);
-        $request->attributes->set('audit_details', ['sale_id' => $sale, 'total_minor' => (int) $refund['total_minor']]);
+            if ($items === []) {
+                throw ValidationException::withMessages(['sale' => 'This sale has no remaining items to refund.']);
+            }
+            if (! isset($data['payment_id']) && $data['refund_method'] !== 'credit') {
+                $matchingPayments = $workspace->operations('payments')->where('sale_id', $sale)
+                    ->where('method', $data['refund_method'])->where('status', 'confirmed')->get();
+                if ($matchingPayments->count() === 1) {
+                    $data['payment_id'] = (int) $matchingPayments->first()->id;
+                } elseif ($matchingPayments->count() > 1) {
+                    throw ValidationException::withMessages(['payment_id' => 'Choose the original tender to refund.']);
+                }
+            }
+            $payload = $data + ['restock' => true, 'items' => $items];
+            $refundRequest = Request::create('/api/v1/sales/'.$sale.'/returns', 'POST', $payload);
+            $refundRequest->setUserResolver(fn () => $workspace->user);
+            $response = $this->create($refundRequest, new Workspace($refundRequest), $inventory, $sale);
+            $refund = $response->getData(true);
+            if (isset($data['payment_id'])) {
+                $paymentRefundRequest = Request::create('/api/v1/sales/'.$sale.'/payments/'.$data['payment_id'].'/refund', 'POST', [
+                    'idempotency_key' => $data['idempotency_key'],
+                    'return_id' => $refund['id'],
+                ]);
+                $paymentRefundRequest->setUserResolver(fn () => $workspace->user);
+                $payments->refundForSale(
+                    $paymentRefundRequest,
+                    new Workspace($paymentRefundRequest),
+                    $sale,
+                    (int) $data['payment_id'],
+                );
+            }
+            $request->attributes->set('audit_subject_id', (int) $refund['id']);
+            $request->attributes->set('audit_branch_id', (int) $original->branch_id);
+            $request->attributes->set('audit_details', ['sale_id' => $sale, 'total_minor' => (int) $refund['total_minor']]);
 
-        return $response;
+            return response()->json($refund, $response->getStatusCode());
+        }, 3);
     }
 
     private function allocateTax(array &$lines, int $tax, int $taxBps): void
