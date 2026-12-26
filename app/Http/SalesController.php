@@ -85,12 +85,22 @@ class SalesController
             'register_id' => ['sometimes', 'required', 'integer', $workspace->exists('registers')],
             'device_id' => 'nullable|string|max:120',
             'items' => 'sometimes|array|list|max:100',
-            'items.*' => 'required|array:product_id,quantity',
+            'items.*' => 'required|array:product_id,quantity,weight,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
             'items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
-            'items.*.quantity' => 'required|integer|between:1,10000',
+            'items.*.quantity' => 'sometimes|required|integer|between:1,10000',
+            'items.*.weight' => 'sometimes|required|numeric|gt:0|lte:10000',
+            'items.*.variant_id' => 'sometimes|string|max:80',
+            'items.*.modifiers' => 'sometimes|array|list|max:100',
+            'items.*.modifiers.*' => 'string|max:80',
+            'items.*.batch_number' => 'sometimes|string|max:120',
+            'items.*.expiry_date' => 'sometimes|date_format:Y-m-d',
+            'items.*.prescription_reference' => 'sometimes|string|max:160',
+            'items.*.table_id' => 'sometimes|string|max:120',
+            'items.*.recipe_deduction' => 'sometimes|boolean',
         ]);
         $branch = $workspace->branch((int) $data['branch_id']);
         $items = $this->normalizeItems($data['items'] ?? []);
+        $this->validateSaleItemCapabilities($workspace, $items);
         $registerId = isset($data['register_id']) ? (int) $data['register_id'] : null;
         if ($registerId !== null) {
             $this->assertRegisterForSale($workspace, $branch, $registerId);
@@ -140,11 +150,21 @@ class SalesController
         $workspace->authorize(Workspace::SALES);
         $data = $request->validate([
             'items' => 'required|array|list|max:100',
-            'items.*' => 'required|array:product_id,quantity',
+            'items.*' => 'required|array:product_id,quantity,weight,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
             'items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
-            'items.*.quantity' => 'required|integer|between:1,10000',
+            'items.*.quantity' => 'sometimes|required|integer|between:1,10000',
+            'items.*.weight' => 'sometimes|required|numeric|gt:0|lte:10000',
+            'items.*.variant_id' => 'sometimes|string|max:80',
+            'items.*.modifiers' => 'sometimes|array|list|max:100',
+            'items.*.modifiers.*' => 'string|max:80',
+            'items.*.batch_number' => 'sometimes|string|max:120',
+            'items.*.expiry_date' => 'sometimes|date_format:Y-m-d',
+            'items.*.prescription_reference' => 'sometimes|string|max:160',
+            'items.*.table_id' => 'sometimes|string|max:120',
+            'items.*.recipe_deduction' => 'sometimes|boolean',
         ]);
         $items = $this->normalizeItems($data['items']);
+        $this->validateSaleItemCapabilities($workspace, $items);
 
         return DB::transaction(function () use ($request, $workspace, $sale, $items) {
             $cart = $workspace->records('sale_carts')->where('id', $sale)->lockForUpdate()->firstOrFail();
@@ -320,9 +340,18 @@ class SalesController
             'sales.*.register_id' => ['sometimes', 'required', 'integer', $workspace->exists('registers')],
             'sales.*.shift_id' => ['sometimes', 'required', 'integer', $workspace->exists('register_shifts')],
             'sales.*.items' => 'required|array|list|min:1|max:100',
-            'sales.*.items.*' => 'required|array:product_id,quantity',
+            'sales.*.items.*' => 'required|array:product_id,quantity,weight,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
             'sales.*.items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
-            'sales.*.items.*.quantity' => 'required|integer|between:1,10000',
+            'sales.*.items.*.quantity' => 'sometimes|required|integer|between:1,10000',
+            'sales.*.items.*.weight' => 'sometimes|required|numeric|gt:0|lte:10000',
+            'sales.*.items.*.variant_id' => 'sometimes|string|max:80',
+            'sales.*.items.*.modifiers' => 'sometimes|array|list|max:100',
+            'sales.*.items.*.modifiers.*' => 'string|max:80',
+            'sales.*.items.*.batch_number' => 'sometimes|string|max:120',
+            'sales.*.items.*.expiry_date' => 'sometimes|date_format:Y-m-d',
+            'sales.*.items.*.prescription_reference' => 'sometimes|string|max:160',
+            'sales.*.items.*.table_id' => 'sometimes|string|max:120',
+            'sales.*.items.*.recipe_deduction' => 'sometimes|boolean',
             'sales.*.method' => ['required_without:sales.*.tenders', Rule::in([...self::TENDER_METHODS, 'credit'])],
             'sales.*.tenders' => 'required_without:sales.*.method|array|list|min:1|max:5',
         ]);
@@ -452,9 +481,18 @@ class SalesController
             'discount_minor' => 'sometimes|integer|between:0,100000000000',
             'loyalty_points_redeemed' => 'sometimes|integer|between:0,100000000000',
             'items' => 'required|array|list|min:1|max:100',
-            'items.*' => 'required|array:product_id,quantity',
+            'items.*' => 'required|array:product_id,quantity,weight,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
             'items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
-            'items.*.quantity' => 'required|integer|between:1,10000',
+            'items.*.quantity' => 'sometimes|required|integer|between:1,10000',
+            'items.*.weight' => 'sometimes|required|numeric|gt:0|lte:10000',
+            'items.*.variant_id' => 'sometimes|string|max:80',
+            'items.*.modifiers' => 'sometimes|array|list|max:100',
+            'items.*.modifiers.*' => 'string|max:80',
+            'items.*.batch_number' => 'sometimes|string|max:120',
+            'items.*.expiry_date' => 'sometimes|date_format:Y-m-d',
+            'items.*.prescription_reference' => 'sometimes|string|max:160',
+            'items.*.table_id' => 'sometimes|string|max:120',
+            'items.*.recipe_deduction' => 'sometimes|boolean',
             'method' => ['required_without:tenders', 'prohibited_with:tenders', Rule::in([...self::TENDER_METHODS, 'credit'])],
             'reference' => 'nullable|string|max:160',
             'amount_tendered_minor' => 'sometimes|integer|between:1,2000000000000000',
@@ -475,11 +513,8 @@ class SalesController
         if (($data['discount_minor'] ?? 0) > 0) {
             $workspace->authorize(Workspace::MANAGERS);
         }
-        usort($data['items'], fn ($a, $b) => $a['product_id'] <=> $b['product_id']);
-        $data['items'] = array_map(fn ($item) => [
-            'product_id' => (int) $item['product_id'],
-            'quantity' => (int) $item['quantity'],
-        ], $data['items']);
+        $data['items'] = $this->normalizeItems($data['items']);
+        $this->validateSaleItemCapabilities($workspace, $data['items']);
         if (isset($data['gift_card_code'])) {
             $data['gift_card_code'] = strtoupper($data['gift_card_code']);
         }
@@ -547,19 +582,34 @@ class SalesController
                 $this->assertRegisterForSale($workspace, $branch, $registerId);
             }
 
+            $capabilities = $workspace->capabilities();
+            $this->validateSaleItemCapabilities($workspace, $data['items']);
             $products = $workspace->records('products')->whereIn('id', array_column($data['items'], 'product_id'))->get()->keyBy('id');
+            $categories = $workspace->records('tax_categories')
+                ->whereIn('id', $products->pluck('tax_category_id')->filter()->unique())
+                ->get()->keyBy('id');
             $items = [];
             $subtotal = 0;
             foreach ($data['items'] as $item) {
                 $product = $products[$item['product_id']];
                 abort_if(! $product->active, 409, "Product {$product->id} is inactive.");
                 $unitPrice = $approvedPrices[(string) $product->id] ?? (int) $product->price_minor;
-                $grossLineTotal = $unitPrice * $item['quantity'];
-                $taxBps = $product->tax_bps === null ? (int) $shop->tax_bps : (int) $product->tax_bps;
-                $lineSubtotal = $product->tax_inclusive
+                $quantityMilli = isset($item['weight'])
+                    ? $this->weightToMilli($item['weight'])
+                    : ((int) $item['quantity'] * 1000);
+                $grossLineTotal = intdiv($unitPrice * $quantityMilli + 500, 1000);
+                $taxCategory = $product->tax_category_id === null ? null : $categories[$product->tax_category_id];
+                $taxBps = $taxCategory !== null
+                    ? (int) $taxCategory->rate_bps
+                    : ($product->tax_bps === null ? (int) $shop->tax_bps : (int) $product->tax_bps);
+                $taxInclusive = $taxCategory !== null
+                    ? $taxCategory->pricing_mode === 'inclusive'
+                    : ((bool) $capabilities->tax_inclusive_pricing || (bool) $product->tax_inclusive);
+                $lineSubtotal = $taxInclusive
                     ? $this->netOfInclusiveTax($grossLineTotal, $taxBps)
                     : $grossLineTotal;
                 $subtotal += $lineSubtotal;
+                $variant = $this->selectedVariant($product, $item['variant_id'] ?? null);
                 $items[] = $item + [
                     'name' => $product->name,
                     'sku' => $product->sku,
@@ -569,9 +619,19 @@ class SalesController
                     'total_minor' => $lineSubtotal,
                     'gross_total_minor' => $grossLineTotal,
                     'tax_bps' => $taxBps,
-                    'tax_inclusive' => (bool) $product->tax_inclusive,
+                    'tax_inclusive' => $taxInclusive,
                     'unit' => $product->unit,
-                    'variant' => $product->variant,
+                    'variant' => $variant ?? $product->variant,
+                    'tax_category_id' => $taxCategory?->id,
+                    'tax_category' => $taxCategory === null ? null : [
+                        'id' => (int) $taxCategory->id,
+                        'name' => $taxCategory->name,
+                        'rate_bps' => (int) $taxCategory->rate_bps,
+                        'pricing_mode' => $taxCategory->pricing_mode,
+                    ],
+                    'batch_number' => $item['batch_number'] ?? $product->batch_number,
+                    'expiry_date' => $item['expiry_date'] ?? $product->expiry_date,
+                    'prescription_reference' => $item['prescription_reference'] ?? null,
                 ];
             }
             $discount = (int) ($data['discount_minor'] ?? 0);
@@ -682,7 +742,11 @@ class SalesController
                 'tax_bps' => $shop->tax_bps,
                 'receipt_number' => $receiptNumber,
                 'sync_status' => 'synced',
-                'branding' => json_encode((array) json_decode($shop->receipt) + ['name' => $shop->name], JSON_THROW_ON_ERROR),
+                'branding' => json_encode(
+                    (array) json_decode($shop->receipt)
+                        + ['name' => $shop->name, 'footer_text' => $capabilities->receipt_footer_text],
+                    JSON_THROW_ON_ERROR,
+                ),
                 'subtotal_minor' => $subtotal,
                 'discount_minor' => $discount,
                 'loyalty_discount_minor' => $loyaltyDiscount,
@@ -694,7 +758,20 @@ class SalesController
                 'finalized_at' => now(),
             ]);
             foreach ($items as $item) {
-                $inventory->move($workspace, $branch, $item['product_id'], -$item['quantity'], 'sale', $sale);
+                $product = $products[$item['product_id']];
+                if (! $product->track_stock) {
+                    continue;
+                }
+                $quantity = isset($item['weight']) ? '-'.$item['weight'] : -$item['quantity'];
+                $inventory->move(
+                    $workspace,
+                    $branch,
+                    $item['product_id'],
+                    $quantity,
+                    'sale',
+                    $sale,
+                    allowNegative: (bool) $capabilities->allow_negative_stock,
+                );
             }
             $giftCardsByTender = [];
             foreach ($tenders as $tenderIndex => $tender) {
@@ -858,10 +935,125 @@ class SalesController
     {
         usort($items, fn (array $a, array $b) => (int) $a['product_id'] <=> (int) $b['product_id']);
 
-        return array_map(fn (array $item) => [
-            'product_id' => (int) $item['product_id'],
-            'quantity' => (int) $item['quantity'],
-        ], $items);
+        return array_map(function (array $item): array {
+            $normalized = ['product_id' => (int) $item['product_id']];
+            if (isset($item['quantity'])) {
+                $normalized['quantity'] = (int) $item['quantity'];
+            }
+            if (isset($item['weight'])) {
+                $normalized['weight'] = $this->weightString($this->weightToMilli((string) $item['weight']));
+            }
+            foreach ([
+                'variant_id', 'modifiers', 'batch_number', 'expiry_date',
+                'prescription_reference', 'table_id', 'recipe_deduction',
+            ] as $field) {
+                if (array_key_exists($field, $item)) {
+                    $normalized[$field] = $item[$field];
+                }
+            }
+
+            return $normalized;
+        }, $items);
+    }
+
+    private function validateSaleItemCapabilities(Workspace $workspace, array $items): void
+    {
+        $capabilities = $workspace->capabilities();
+        $products = $workspace->records('products')
+            ->whereIn('id', array_column($items, 'product_id'))
+            ->get()->keyBy('id');
+        foreach ($items as $index => $item) {
+            $product = $products[$item['product_id']] ?? null;
+            if ($product === null) {
+                throw ValidationException::withMessages(["items.$index.product_id" => 'The product is unavailable.']);
+            }
+            $variants = json_decode($product->variants, true, flags: JSON_THROW_ON_ERROR);
+            $modifiers = json_decode($product->modifiers, true, flags: JSON_THROW_ON_ERROR);
+            if ($product->is_weighed) {
+                if (! $capabilities->supports_weighed_items) {
+                    throw ValidationException::withMessages(["items.$index.weight" => 'Weighed items are disabled for this shop.']);
+                }
+                if ($product->unit !== 'kg' || ! isset($item['weight']) || isset($item['quantity'])) {
+                    throw ValidationException::withMessages(["items.$index.weight" => 'Provide a weight in kilograms instead of quantity.']);
+                }
+            } elseif (! isset($item['quantity']) || isset($item['weight'])) {
+                throw ValidationException::withMessages(["items.$index.quantity" => 'Provide a whole-number quantity for this product.']);
+            }
+            if (($variants !== [] || isset($item['variant_id'])) && ! $capabilities->supports_variants) {
+                throw ValidationException::withMessages(["items.$index.variant_id" => 'Product variants are disabled for this shop.']);
+            }
+            if (($modifiers !== [] || ! empty($item['modifiers'])) && ! $capabilities->supports_modifiers) {
+                throw ValidationException::withMessages(["items.$index.modifiers" => 'Product modifiers are disabled for this shop.']);
+            }
+            if (($product->batch_number !== null || $product->expiry_date !== null
+                || isset($item['batch_number']) || isset($item['expiry_date']))
+                && ! $capabilities->supports_batch_expiry) {
+                throw ValidationException::withMessages(["items.$index.batch_number" => 'Batch and expiry tracking are disabled for this shop.']);
+            }
+            if (($product->requires_prescription || isset($item['prescription_reference']))
+                && ! $capabilities->requires_prescription) {
+                throw ValidationException::withMessages(["items.$index.prescription_reference" => 'Prescription handling is disabled for this shop.']);
+            }
+            if ($product->requires_prescription && empty($item['prescription_reference'])) {
+                throw ValidationException::withMessages(["items.$index.prescription_reference" => 'A prescription reference is required for this product.']);
+            }
+            if (isset($item['table_id']) && ! $capabilities->supports_table_orders) {
+                throw ValidationException::withMessages(["items.$index.table_id" => 'Table orders are disabled for this shop.']);
+            }
+            if (($item['recipe_deduction'] ?? false) && ! $capabilities->supports_recipe_deduction) {
+                throw ValidationException::withMessages(["items.$index.recipe_deduction" => 'Recipe deduction is disabled for this shop.']);
+            }
+            if (isset($item['variant_id'])) {
+                $this->selectedVariant($product, $item['variant_id']);
+            }
+            if (! empty($item['modifiers'])) {
+                $allowed = array_map(
+                    fn ($modifier, $key) => is_array($modifier)
+                        ? (string) ($modifier['id'] ?? $modifier['name'] ?? $key)
+                        : (string) $modifier,
+                    $modifiers,
+                    array_keys($modifiers),
+                );
+                foreach ($item['modifiers'] as $modifier) {
+                    if (! in_array((string) $modifier, $allowed, true)) {
+                        throw ValidationException::withMessages(["items.$index.modifiers" => 'A selected modifier is not available for this product.']);
+                    }
+                }
+            }
+        }
+    }
+
+    private function selectedVariant(object $product, ?string $variantId): ?array
+    {
+        if ($variantId === null) {
+            return null;
+        }
+        $variants = json_decode($product->variants, true, flags: JSON_THROW_ON_ERROR);
+        foreach ($variants as $index => $variant) {
+            if ((string) ($variant['id'] ?? $index) === $variantId) {
+                return $variant + ['id' => (string) ($variant['id'] ?? $index)];
+            }
+        }
+
+        throw ValidationException::withMessages(['items' => "Variant $variantId is not available for product {$product->id}."]);
+    }
+
+    private function weightToMilli(string $weight): int
+    {
+        if (preg_match('/\A([0-9]+)(?:\.([0-9]{1,3}))?\z/D', $weight, $matches) !== 1) {
+            throw ValidationException::withMessages(['weight' => 'Weight must be a positive number with at most three decimal places.']);
+        }
+        $milli = ((int) $matches[1] * 1000) + (int) str_pad($matches[2] ?? '', 3, '0');
+        if ($milli < 1 || $milli > 10000000) {
+            throw ValidationException::withMessages(['weight' => 'Weight must be greater than zero and no more than 10000 kilograms.']);
+        }
+
+        return $milli;
+    }
+
+    private function weightString(int $milli): string
+    {
+        return intdiv($milli, 1000).'.'.str_pad((string) ($milli % 1000), 3, '0', STR_PAD_LEFT);
     }
 
     private function authorizeCartMutation(Workspace $workspace, object $cart): void

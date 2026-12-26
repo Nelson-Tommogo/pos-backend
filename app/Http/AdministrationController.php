@@ -149,8 +149,58 @@ class AdministrationController
         $workspace->authorizeRead(Workspace::MANAGERS);
         $shop = $workspace->settings();
         $shop->receipt = $this->receiptWithLogoUrl($shop->receipt);
+        $shop->capabilities = $workspace->capabilities();
+        unset($shop->capabilities->shop_id, $shop->capabilities->created_at, $shop->capabilities->updated_at);
 
         return response()->json($shop);
+    }
+
+    public function updateCapabilities(Request $request, Workspace $workspace)
+    {
+        $workspace->authorize(['administrator']);
+        $flags = [
+            'supports_weighed_items', 'supports_variants', 'supports_modifiers',
+            'supports_batch_expiry', 'supports_table_orders', 'supports_recipe_deduction',
+            'requires_prescription', 'allow_negative_stock', 'tax_inclusive_pricing',
+            'refund_requires_manager',
+        ];
+        $rules = array_fill_keys($flags, 'sometimes|boolean');
+        $rules['currency'] = 'sometimes|string|size:3|alpha';
+        $rules['timezone'] = 'sometimes|timezone';
+        $rules['receipt_footer_text'] = 'sometimes|nullable|string|max:500';
+        $data = $request->validate($rules);
+        $settings = $workspace->capabilities();
+        $inUse = [
+            'supports_weighed_items' => $workspace->records('products')->where('is_weighed', true)->exists(),
+            'supports_variants' => $workspace->records('products')->whereRaw("variants <> '[]'::jsonb")->exists(),
+            'supports_modifiers' => $workspace->records('products')->whereRaw("modifiers <> '[]'::jsonb")->exists(),
+            'supports_batch_expiry' => $workspace->records('products')->where(fn ($query) => $query->whereNotNull('batch_number')->orWhereNotNull('expiry_date'))->exists(),
+            'requires_prescription' => $workspace->records('products')->where('requires_prescription', true)->exists(),
+        ];
+        foreach ($inUse as $flag => $used) {
+            if ($used && ($data[$flag] ?? $settings->{$flag}) === false) {
+                throw ValidationException::withMessages([$flag => 'This capability is in use by existing products.']);
+            }
+        }
+
+        DB::transaction(function () use ($workspace, $request, $data, $flags): void {
+            DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
+            $values = array_intersect_key($data, array_flip($flags));
+            if (array_key_exists('receipt_footer_text', $data)) {
+                $values['receipt_footer_text'] = $data['receipt_footer_text'];
+            }
+            if ($values !== []) {
+                DB::table('shop_settings')->where('shop_id', $workspace->shop)->update($values + ['updated_at' => now()]);
+            }
+            $shopValues = array_intersect_key($data, array_flip(['currency', 'timezone']));
+            if ($shopValues !== []) {
+                DB::table('shops')->where('id', $workspace->shop)->update($shopValues);
+            }
+            $request->attributes->set('audit_subject_id', $workspace->shop);
+            $request->attributes->set('audit_details', ['updated_fields' => array_keys($data)]);
+        }, 3);
+
+        return $this->settings($workspace);
     }
 
     public function receiptSettings(Workspace $workspace)

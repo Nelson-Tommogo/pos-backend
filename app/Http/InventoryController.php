@@ -130,33 +130,65 @@ class InventoryController
         return response()->noContent();
     }
 
-    public function move(Workspace $workspace, int $branch, int $product, int $delta, string $reason, ?int $reference = null, ?string $note = null): int
+    public function move(
+        Workspace $workspace,
+        int $branch,
+        int $product,
+        int|float|string $delta,
+        string $reason,
+        ?int $reference = null,
+        ?string $note = null,
+        bool $allowNegative = false,
+    ): int
     {
         $key = $this->key($workspace, $branch, $product);
         DB::table('inventory')->insertOrIgnore($key);
         $query = DB::table('inventory')->where($key);
         $inventory = (clone $query)->lockForUpdate()->first();
-        $quantity = $inventory->quantity + $delta;
+        $deltaMilli = $this->toMilli($delta);
+        $quantityMilli = $this->toMilli($inventory->quantity);
+        $reservedMilli = $this->toMilli($inventory->reserved_quantity);
+        $quantity = $quantityMilli + $deltaMilli;
         $productThreshold = (int) $workspace->records('products')->where('id', $product)->value('low_stock_threshold');
-        $threshold = max((int) $inventory->reorder_level, $productThreshold);
-        if ($delta < 0 && -$delta > $inventory->quantity - $inventory->reserved_quantity) {
+        $threshold = max($this->toMilli($inventory->reorder_level), $productThreshold * 1000);
+        if ($deltaMilli < 0 && ! $allowNegative && -$deltaMilli > $quantityMilli - $reservedMilli) {
             throw ValidationException::withMessages(['quantity' => "Insufficient available stock for product $product."]);
         }
-        if ($quantity < 0 || $quantity > 2147483647) {
+        if ((! $allowNegative && $quantity < 0) || abs($quantity) > 99999999999999) {
             throw ValidationException::withMessages(['quantity' => "Stock for product $product would be outside the supported range."]);
         }
-        $query->update(['quantity' => $quantity]);
-        if ($inventory->quantity > $threshold && $quantity <= $threshold) {
+        $query->update(['quantity' => $this->fromMilli($quantity)]);
+        if ($quantityMilli > $threshold && $quantity <= $threshold) {
             SendPosEmail::stockAlert($workspace->shop, $branch, $product);
         }
 
         return DB::table('stock_movements')->insertGetId($key + [
             'user_id' => $workspace->user->id,
-            'delta' => $delta,
+            'delta' => $this->fromMilli($deltaMilli),
             'reason' => $reason,
             'reference_id' => $reference,
             'note' => $note,
         ]);
+    }
+
+    private function toMilli(int|float|string $value): int
+    {
+        $decimal = is_float($value) ? number_format($value, 3, '.', '') : (string) $value;
+        if (preg_match('/\A(-?)([0-9]+)(?:\.([0-9]{1,3}))?\z/D', $decimal, $matches) !== 1) {
+            throw new \InvalidArgumentException('Inventory quantities must have at most three decimal places.');
+        }
+        $fraction = (int) str_pad($matches[3] ?? '', 3, '0');
+        $milli = ((int) $matches[2] * 1000) + $fraction;
+
+        return ($matches[1] ?? '') === '-' ? -$milli : $milli;
+    }
+
+    private function fromMilli(int $value): string
+    {
+        $sign = $value < 0 ? '-' : '';
+        $absolute = abs($value);
+
+        return $sign.intdiv($absolute, 1000).'.'.str_pad((string) ($absolute % 1000), 3, '0', STR_PAD_LEFT);
     }
 
     private function key(Workspace $workspace, int $branch, int $product): array

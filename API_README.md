@@ -128,8 +128,11 @@ Login returns `{ "user": { ... }, "token": "..." }`. Tokens expire after 12 hour
 | `GET` | `/shops` | `platform_admin` | List shops. |
 | `POST` | `/shops` | `platform_admin` | `{ "shop_name": "...", "name": "...", "email": "...", "password": "..." }`; creates a shop and administrator. |
 | `POST` | `/shops/{shop}/administrators` | `platform_admin` | `{ "name": "...", "email": "...", "password": "..." }`; adds an administrator to that shop. |
-| `GET` | `/settings` | Shop user | Read shop settings. |
+| `GET` | `/settings` | Shop user | Read shop settings and capability flags. |
+| `PUT` | `/settings` | Shop administrator | Update capability booleans and optional `currency`, `timezone`, or `receipt_footer_text`. Existing products prevent disabling capabilities they use. |
 | `PATCH` | `/settings` | Shop administrator | Update any supplied `name`, three-letter uppercase `currency`, `tax_bps` (0–10000), or `receipt` fields. Currency can only change before monetary records exist. |
+| `GET` | `/tax-categories` | Sales/stock roles | List active shop tax categories. |
+| `POST` | `/tax-categories` | Shop administrator | Create `{ "name": "Standard", "rate_bps": 1600, "pricing_mode": "exclusive" }`. |
 | `GET` | `/receipt-settings` | Shop user | Read receipt design and logo URL. |
 | `PATCH` | `/receipt-settings` | Shop administrator | Update receipt design JSON. A design can include `header`, `sections`, and `style`; read the endpoint first for the current design. |
 | `POST` | `/receipt-settings/logo` | Shop administrator | Multipart image field `image`. |
@@ -164,7 +167,7 @@ Available shop roles: `administrator`, `branch_manager`, `store_manager`, `cashi
 Typical fields:
 
 - Branch: `name`, optional `address`.
-- Product: `name`, `sku`, optional `barcode`, `category`, legacy `variant`, `variants` (array of `{ "size", "color" }`), `unit` (`piece` or `kg`), `active`, `price_minor`, `cost_minor`, optional `tax_bps` (falls back to shop tax), `tax_inclusive`, and `low_stock_threshold`. `stock_qty` (on-hand) and `available_stock_qty` (after reservations) are derived from branch inventory; both are branch-scoped for staff.
+- Product: `name`, `sku`, optional `barcode`, `category`, legacy `variant`, `variants` (array of `{ "id", "size", "color" }`), `unit` (`piece`, `kg`, `m`, or `litre`), `is_weighed`, `track_stock`, `active`, `price_minor`, `cost_minor`, optional `tax_bps` (falls back to shop tax), `tax_category_id`, `tax_inclusive`, `modifiers`, `batch_number`, `expiry_date`, `requires_prescription`, and `low_stock_threshold`. Weighed products must use `kg`; their sale lines send `weight` in kilograms (up to three decimal places) instead of `quantity`. Stock quantities and movements support three decimal places. `stock_qty` (on-hand) and `available_stock_qty` (after reservations) are derived from branch inventory; both are branch-scoped for staff.
 - Customer/supplier: `name`, optional `email`, `phone`, `address`. Shop administrators can additionally set customer `credit_limit_minor`.
 - Expense: `branch_id`, `description`, `amount_minor`, `incurred_on` (`YYYY-MM-DD`).
 - Import templates are the source of truth for exact column names. Imports are atomic: a row validation error prevents the import from committing.
@@ -221,6 +224,8 @@ Typical fields:
 | `POST` | `/payments` | Finance roles; manual payment body below. |
 | `GET` | `/credit-customers` | Shop administrator; list customers with credit enabled. |
 | `POST` | `/credit-customers/{customer}/repayments` | Shop administrator; record repayment body below. |
+
+Capability flags are returned under `settings.capabilities`: `supports_weighed_items`, `supports_variants`, `supports_modifiers`, `supports_batch_expiry`, `supports_table_orders`, `supports_recipe_deduction`, `requires_prescription`, `allow_negative_stock`, `tax_inclusive_pricing`, and `refund_requires_manager`. Optional capabilities default off, except `supports_variants` (on, preserving the existing variants API); negative stock and manager-required refunds default off. Disabled capabilities reject matching product or sale fields. A tax category's `pricing_mode` controls its products; products without a category retain legacy tax settings, with `tax_inclusive_pricing` applying as the shop default.
 
 Checkout body:
 

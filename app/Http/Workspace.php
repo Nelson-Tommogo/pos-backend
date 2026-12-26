@@ -102,4 +102,11 @@ class Workspace
     {
         return DB::table('shops')->where('id', $this->shop)->first();
     }
+
+    public function capabilities(): object
+    {
+        DB::table('shop_settings')->insertOrIgnore(['shop_id' => $this->shop]);
+
+        return DB::table('shop_settings')->where('shop_id', $this->shop)->firstOrFail();
+    }
 }

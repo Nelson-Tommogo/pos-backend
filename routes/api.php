@@ -16,6 +16,7 @@ use App\Http\ReturnsController;
 use App\Http\SalePaymentIntentsController;
 use App\Http\SalesController;
 use App\Http\SubscriptionController;
+use App\Http\TaxCategoriesController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -45,7 +46,10 @@ Route::prefix('v1')->group(function (): void {
         Route::post('shops/{shop}/administrators', [AdministrationController::class, 'addAdministrator'])
             ->middleware(AuditMutation::class.':shop.administrator.create,user');
         Route::get('settings', [AdministrationController::class, 'settings']);
+        Route::put('settings', [AdministrationController::class, 'updateCapabilities'])->middleware(AuditMutation::class.':settings.capabilities.update,shop');
         Route::patch('settings', [AdministrationController::class, 'updateSettings'])->middleware(AuditMutation::class.':settings.update,shop');
+        Route::get('tax-categories', [TaxCategoriesController::class, 'index']);
+        Route::post('tax-categories', [TaxCategoriesController::class, 'store'])->middleware(AuditMutation::class.':tax_category.create,tax_category');
         Route::get('receipt-settings', [AdministrationController::class, 'receiptSettings']);
         Route::patch('receipt-settings', [AdministrationController::class, 'updateReceiptSettings'])
             ->middleware(AuditMutation::class.':receipt.settings.update,shop');

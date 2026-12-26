@@ -207,10 +207,19 @@ class DirectoryController
             'category' => 'nullable|string|max:120',
             'variant' => 'nullable|string|max:120',
             'variants' => 'sometimes|array|list|max:100',
-            'variants.*' => 'required|array:size,color',
+            'variants.*' => 'required|array:id,size,color',
+            'variants.*.id' => 'nullable|string|max:80',
             'variants.*.size' => 'nullable|string|max:64',
             'variants.*.color' => 'nullable|string|max:64',
-            'unit' => 'sometimes|in:piece,kg',
+            'unit' => 'sometimes|in:piece,kg,m,litre',
+            'is_weighed' => 'sometimes|boolean',
+            'track_stock' => 'sometimes|boolean',
+            'tax_category_id' => ['nullable', 'integer', $workspace->exists('tax_categories')],
+            'modifiers' => 'sometimes|array|list|max:100',
+            'modifiers.*' => 'array',
+            'batch_number' => 'nullable|string|max:120',
+            'expiry_date' => 'nullable|date_format:Y-m-d',
+            'requires_prescription' => 'sometimes|boolean',
             'tax_bps' => 'nullable|integer|between:0,10000',
             'tax_inclusive' => 'sometimes|boolean',
             'active' => 'sometimes|boolean',
@@ -218,8 +227,37 @@ class DirectoryController
             'price_minor' => "$required|integer|between:0,1000000000",
             'cost_minor' => "$required|integer|between:0,1000000000",
         ])->validate();
+        $existing = $id === null ? [] : (array) $workspace->records('products')->where('id', $id)->firstOrFail();
+        $effective = array_replace($existing, $data);
+        foreach (['variants', 'modifiers'] as $jsonField) {
+            if (is_string($effective[$jsonField] ?? null)) {
+                $effective[$jsonField] = json_decode($effective[$jsonField], true, flags: JSON_THROW_ON_ERROR);
+            }
+        }
+        $capabilities = $workspace->capabilities();
+        $featureFields = [
+            'is_weighed' => 'supports_weighed_items',
+            'variants' => 'supports_variants',
+            'modifiers' => 'supports_modifiers',
+            'batch_number' => 'supports_batch_expiry',
+            'expiry_date' => 'supports_batch_expiry',
+            'requires_prescription' => 'requires_prescription',
+        ];
+        foreach ($featureFields as $field => $flag) {
+            $value = $effective[$field] ?? null;
+            $isUsed = is_array($value) ? $value !== [] : (is_bool($value) ? $value : $value !== null && $value !== '');
+            if ($isUsed && ! $capabilities->{$flag}) {
+                throw ValidationException::withMessages([$field => "The {$flag} capability is disabled for this shop."]);
+            }
+        }
+        if (($effective['is_weighed'] ?? false) && ($effective['unit'] ?? 'piece') !== 'kg') {
+            throw ValidationException::withMessages(['unit' => 'Weighed products must use kilograms.']);
+        }
         if (isset($data['variants'])) {
             $data['variants'] = json_encode($data['variants'], JSON_THROW_ON_ERROR);
+        }
+        if (isset($data['modifiers'])) {
+            $data['modifiers'] = json_encode($data['modifiers'], JSON_THROW_ON_ERROR);
         }
 
         return $data;
@@ -242,14 +280,16 @@ class DirectoryController
         if ($resource === 'products' && in_array($workspace->user->role, ['cashier', 'teller'], true)) {
             $query->select(
                 'id', 'shop_id', 'name', 'sku', 'barcode', 'category', 'variant', 'variants',
-                'price_minor', 'tax_bps', 'tax_inclusive', 'unit', 'active', 'low_stock_threshold', 'image_path',
+                'price_minor', 'tax_bps', 'tax_inclusive', 'tax_category_id', 'unit', 'is_weighed',
+                'track_stock', 'modifiers', 'batch_number', 'expiry_date', 'requires_prescription',
+                'active', 'low_stock_threshold', 'image_path',
             );
         }
         if ($resource === 'products') {
-            $stock = DB::table('inventory')->selectRaw('coalesce(sum(quantity), 0)::bigint')
+            $stock = DB::table('inventory')->selectRaw('coalesce(sum(quantity), 0)')
                 ->whereColumn('inventory.shop_id', 'products.shop_id')
                 ->whereColumn('inventory.product_id', 'products.id');
-            $availableStock = DB::table('inventory')->selectRaw('coalesce(sum(quantity - reserved_quantity), 0)::bigint')
+            $availableStock = DB::table('inventory')->selectRaw('coalesce(sum(quantity - reserved_quantity), 0)')
                 ->whereColumn('inventory.shop_id', 'products.shop_id')
                 ->whereColumn('inventory.product_id', 'products.id');
             if ($workspace->user->branch_id !== null) {
@@ -266,14 +306,20 @@ class DirectoryController
     private function productResponse(object $product): object
     {
         $product->variants = json_decode($product->variants, true, flags: JSON_THROW_ON_ERROR);
+        $product->modifiers = json_decode($product->modifiers, true, flags: JSON_THROW_ON_ERROR);
         if (! isset($product->stock_qty)) {
             $inventory = DB::table('inventory')->where('shop_id', $product->shop_id)
                 ->where('product_id', $product->id);
-            $product->stock_qty = (int) (clone $inventory)->sum('quantity');
-            $product->available_stock_qty = (int) $inventory->sum(DB::raw('quantity - reserved_quantity'));
+            $product->stock_qty = (float) (clone $inventory)->sum('quantity');
+            $product->available_stock_qty = (float) $inventory->sum(DB::raw('quantity - reserved_quantity'));
         }
-        $product->stock_qty = (int) $product->stock_qty;
-        $product->available_stock_qty = (int) $product->available_stock_qty;
+        $product->stock_qty = (float) $product->stock_qty;
+        $product->available_stock_qty = (float) $product->available_stock_qty;
+        $product->tax_category = $product->tax_category_id === null
+            ? null
+            : DB::table('tax_categories')->where('shop_id', $product->shop_id)
+                ->where('id', $product->tax_category_id)
+                ->first(['id', 'name', 'rate_bps', 'pricing_mode']);
         $product->image_url = $product->image_path === null ? null : Storage::disk('public')->url($product->image_path);
         unset($product->image_path);
 

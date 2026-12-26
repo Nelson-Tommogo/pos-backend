@@ -20,6 +20,9 @@ class ReturnsController
     public function create(Request $request, Workspace $workspace, InventoryController $inventory, int $sale)
     {
         $workspace->authorize(Workspace::SALES);
+        if ($workspace->capabilities()->refund_requires_manager) {
+            $workspace->authorize(Workspace::MANAGERS);
+        }
         $data = $request->validate([
             'idempotency_key' => 'required|uuid',
             'shift_id' => ['required', 'integer', $workspace->exists('register_shifts')],
