@@ -217,4 +217,72 @@ final class CoreChecklistTest extends PostgresCase
         $this->assertSame($refund['id'], $retry['id']);
         $this->assertSame(2, $this->api(200, 'GET', "inventory/$branch/$product", token: $admin)['quantity']);
     }
+
+    public function testShopCapabilitiesTaxCategoriesAndWeighedCheckout(): void
+    {
+        [$admin] = $this->shop($this->platform(), 'shop-capabilities');
+        $branch = $this->branch($admin);
+
+        $disabledProduct = $this->api(422, 'POST', 'products', [
+            'name' => 'Weighted product', 'sku' => 'WEIGHTED-OFF', 'unit' => 'kg',
+            'is_weighed' => true, 'price_minor' => 1000, 'cost_minor' => 400,
+        ], $admin);
+        $this->assertArrayHasKey('is_weighed', $disabledProduct['errors']);
+
+        $settings = $this->api(200, 'PUT', 'settings', [
+            'supports_weighed_items' => true,
+        ], $admin);
+        $this->assertTrue($settings['capabilities']['supports_weighed_items']);
+
+        $category = $this->api(201, 'POST', 'tax-categories', [
+            'name' => 'Standard rate',
+            'rate_bps' => 1600,
+            'pricing_mode' => 'exclusive',
+        ], $admin);
+        $this->assertSame($category['id'], $this->api(200, 'GET', 'tax-categories', token: $admin)[0]['id']);
+
+        $product = $this->api(201, 'POST', 'products', [
+            'name' => 'Weighted product',
+            'sku' => 'WEIGHTED-ON',
+            'unit' => 'kg',
+            'is_weighed' => true,
+            'tax_category_id' => $category['id'],
+            'price_minor' => 1000,
+            'cost_minor' => 400,
+        ], $admin);
+        $this->api(200, 'POST', 'inventory/adjustments', [
+            'branch_id' => $branch,
+            'product_id' => $product['id'],
+            'delta' => 10,
+            'note' => 'Opening stock',
+        ], $admin);
+
+        $sale = $this->api(201, 'POST', 'sales/checkout', [
+            'idempotency_key' => $this->key(),
+            'branch_id' => $branch,
+            'items' => [['product_id' => $product['id'], 'weight' => 0.250]],
+            'method' => 'cash',
+        ], $admin);
+        $this->assertSame(250, $sale['subtotal_minor']);
+        $this->assertSame(40, $sale['tax_minor']);
+        $this->assertSame(290, $sale['total_minor']);
+        $this->assertSame('0.250', $sale['items'][0]['weight']);
+        $this->assertSame(9.75, $this->api(200, 'GET', "inventory/$branch/{$product['id']}", token: $admin)['quantity']);
+
+        $service = $this->api(201, 'POST', 'products', [
+            'name' => 'Consultation',
+            'sku' => 'CONSULT-001',
+            'track_stock' => false,
+            'price_minor' => 500,
+            'cost_minor' => 0,
+        ], $admin);
+        $serviceSale = $this->api(201, 'POST', 'sales/checkout', [
+            'idempotency_key' => $this->key(),
+            'branch_id' => $branch,
+            'items' => [['product_id' => $service['id'], 'quantity' => 1]],
+            'method' => 'cash',
+        ], $admin);
+        $this->assertSame(500, $serviceSale['total_minor']);
+        $this->assertSame(0, DB::table('inventory')->where('product_id', $service['id'])->count());
+    }
 }

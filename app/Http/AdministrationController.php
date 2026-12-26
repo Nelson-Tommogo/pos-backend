@@ -165,26 +165,14 @@ class AdministrationController
             'refund_requires_manager',
         ];
         $rules = array_fill_keys($flags, 'sometimes|boolean');
-        $rules['currency'] = 'sometimes|string|size:3|alpha';
+        $rules['currency'] = 'sometimes|string|regex:/\A[A-Z]{3}\z/D';
         $rules['timezone'] = 'sometimes|timezone';
         $rules['receipt_footer_text'] = 'sometimes|nullable|string|max:500';
         $data = $request->validate($rules);
-        $settings = $workspace->capabilities();
-        $inUse = [
-            'supports_weighed_items' => $workspace->records('products')->where('is_weighed', true)->exists(),
-            'supports_variants' => $workspace->records('products')->whereRaw("variants <> '[]'::jsonb")->exists(),
-            'supports_modifiers' => $workspace->records('products')->whereRaw("modifiers <> '[]'::jsonb")->exists(),
-            'supports_batch_expiry' => $workspace->records('products')->where(fn ($query) => $query->whereNotNull('batch_number')->orWhereNotNull('expiry_date'))->exists(),
-            'requires_prescription' => $workspace->records('products')->where('requires_prescription', true)->exists(),
-        ];
-        foreach ($inUse as $flag => $used) {
-            if ($used && ($data[$flag] ?? $settings->{$flag}) === false) {
-                throw ValidationException::withMessages([$flag => 'This capability is in use by existing products.']);
-            }
-        }
-
         DB::transaction(function () use ($workspace, $request, $data, $flags): void {
-            DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
+            $shop = DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
+            $settings = $workspace->capabilities();
+            $this->assertCapabilitiesCanBeDisabled($workspace, $data, $settings);
             $values = array_intersect_key($data, array_flip($flags));
             if (array_key_exists('receipt_footer_text', $data)) {
                 $values['receipt_footer_text'] = $data['receipt_footer_text'];
@@ -193,6 +181,12 @@ class AdministrationController
                 DB::table('shop_settings')->where('shop_id', $workspace->shop)->update($values + ['updated_at' => now()]);
             }
             $shopValues = array_intersect_key($data, array_flip(['currency', 'timezone']));
+            if (isset($shopValues['currency']) && $shopValues['currency'] !== $shop->currency
+                && ($workspace->records('sales')->exists() || $workspace->records('payments')->exists()
+                    || $workspace->records('expenses')->exists() || $workspace->records('purchases')->exists()
+                    || $workspace->records('products')->exists() || $workspace->records('customers')->where('credit_limit_minor', '>', 0)->exists())) {
+                throw ValidationException::withMessages(['currency' => 'Currency can only change before monetary records exist.']);
+            }
             if ($shopValues !== []) {
                 DB::table('shops')->where('id', $workspace->shop)->update($shopValues);
             }
@@ -201,6 +195,23 @@ class AdministrationController
         }, 3);
 
         return $this->settings($workspace);
+    }
+
+    private function assertCapabilitiesCanBeDisabled(Workspace $workspace, array $data, object $settings): void
+    {
+        $inUse = [
+            'supports_weighed_items' => $workspace->records('products')->where('is_weighed', true)->exists(),
+            'supports_variants' => $workspace->records('products')->whereRaw("variants <> '[]'::jsonb")->exists(),
+            'supports_modifiers' => $workspace->records('products')->whereRaw("modifiers <> '[]'::jsonb")->exists(),
+            'supports_batch_expiry' => $workspace->records('products')
+                ->where(fn ($query) => $query->whereNotNull('batch_number')->orWhereNotNull('expiry_date'))->exists(),
+            'requires_prescription' => $workspace->records('products')->where('requires_prescription', true)->exists(),
+        ];
+        foreach ($inUse as $flag => $used) {
+            if ($used && ($data[$flag] ?? $settings->{$flag}) === false) {
+                throw ValidationException::withMessages([$flag => 'This capability is in use by existing products.']);
+            }
+        }
     }
 
     public function receiptSettings(Workspace $workspace)

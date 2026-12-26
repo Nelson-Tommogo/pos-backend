@@ -33,7 +33,8 @@ class InventoryController
 
         return $query->select('inventory.*')
             ->selectRaw('(quantity - reserved_quantity) AS available_quantity')
-            ->orderBy('branch_id')->orderBy('product_id')->paginate(50);
+            ->orderBy('branch_id')->orderBy('product_id')->paginate(50)
+            ->through(fn (object $inventory) => $this->quantityResponse($inventory));
     }
 
     public function configure(Request $request, Workspace $workspace, int $branch, int $product)
@@ -67,7 +68,7 @@ class InventoryController
             ->select('inventory.*')->selectRaw('(quantity - reserved_quantity) AS available_quantity')
             ->firstOrFail();
 
-        return response()->json($inventory);
+        return response()->json($this->quantityResponse($inventory));
     }
 
     public function movements(Workspace $workspace)
@@ -189,6 +190,18 @@ class InventoryController
         $absolute = abs($value);
 
         return $sign.intdiv($absolute, 1000).'.'.str_pad((string) ($absolute % 1000), 3, '0', STR_PAD_LEFT);
+    }
+
+    private function quantityResponse(object $inventory): object
+    {
+        foreach (['quantity', 'reorder_level', 'reserved_quantity', 'available_quantity'] as $field) {
+            if (isset($inventory->{$field})) {
+                $number = round((float) $inventory->{$field}, 3);
+                $inventory->{$field} = $number === (float) (int) $number ? (int) $number : $number;
+            }
+        }
+
+        return $inventory;
     }
 
     private function key(Workspace $workspace, int $branch, int $product): array

@@ -61,7 +61,6 @@ ALTER TABLE inventory ALTER COLUMN reorder_level TYPE numeric(14,3) USING reorde
 ALTER TABLE inventory ALTER COLUMN reorder_level SET DEFAULT 0;
 ALTER TABLE inventory ALTER COLUMN reserved_quantity TYPE numeric(14,3) USING reserved_quantity::numeric;
 ALTER TABLE inventory ALTER COLUMN reserved_quantity SET DEFAULT 0;
-ALTER TABLE inventory ADD CONSTRAINT inventory_quantity_check CHECK (quantity >= 0);
 ALTER TABLE inventory ADD CONSTRAINT inventory_reserved_quantity_check CHECK (reserved_quantity >= 0);
 
 ALTER TABLE stock_movements ALTER COLUMN delta TYPE numeric(14,3) USING delta::numeric;
@@ -77,8 +76,8 @@ ALTER TABLE inventory DROP CONSTRAINT IF EXISTS inventory_reserved_quantity_chec
 ALTER TABLE inventory ALTER COLUMN quantity TYPE integer USING round(quantity)::integer;
 ALTER TABLE inventory ALTER COLUMN reorder_level TYPE integer USING round(reorder_level)::integer;
 ALTER TABLE inventory ALTER COLUMN reserved_quantity TYPE integer USING round(reserved_quantity)::integer;
-ALTER TABLE inventory ADD CONSTRAINT inventory_quantity_check CHECK (quantity >= 0);
-ALTER TABLE inventory ADD CONSTRAINT inventory_reserved_quantity_check CHECK (reserved_quantity >= 0 AND reserved_quantity <= quantity);
+ALTER TABLE inventory ADD CONSTRAINT inventory_quantity_check CHECK (quantity >= 0) NOT VALID;
+ALTER TABLE inventory ADD CONSTRAINT inventory_reserved_quantity_check CHECK (reserved_quantity >= 0) NOT VALID;
 ALTER TABLE products DROP CONSTRAINT IF EXISTS products_tax_category_fk;
 DROP INDEX IF EXISTS products_tax_category_idx;
 ALTER TABLE products DROP COLUMN requires_prescription;

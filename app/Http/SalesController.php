@@ -856,6 +856,50 @@ class SalesController
         return $response->getData(true);
     }
 
+    public function quoteAmount(Workspace $workspace, array $items, int $discount): int
+    {
+        $this->validateSaleItemCapabilities($workspace, $items);
+        $shop = $workspace->settings();
+        $capabilities = $workspace->capabilities();
+        $products = $workspace->records('products')->whereIn('id', array_column($items, 'product_id'))->get()->keyBy('id');
+        $categories = $workspace->records('tax_categories')
+            ->whereIn('id', $products->pluck('tax_category_id')->filter()->unique())
+            ->get()->keyBy('id');
+        $lines = [];
+        $subtotal = 0;
+        foreach ($items as $item) {
+            $product = $products[$item['product_id']];
+            if (! $product->active) {
+                throw ValidationException::withMessages(['items' => "Product {$product->id} is inactive."]);
+            }
+            $category = $product->tax_category_id === null ? null : $categories[$product->tax_category_id];
+            $rate = $category !== null
+                ? (int) $category->rate_bps
+                : ($product->tax_bps === null ? (int) $shop->tax_bps : (int) $product->tax_bps);
+            $inclusive = $category !== null
+                ? $category->pricing_mode === 'inclusive'
+                : ((bool) $capabilities->tax_inclusive_pricing || (bool) $product->tax_inclusive);
+            $quantityMilli = isset($item['weight'])
+                ? $this->weightToMilli($item['weight'])
+                : ((int) $item['quantity'] * 1000);
+            $gross = intdiv((int) $product->price_minor * $quantityMilli + 500, 1000);
+            $net = $inclusive ? $this->netOfInclusiveTax($gross, $rate) : $gross;
+            $subtotal += $net;
+            $lines[] = ['product_id' => (int) $product->id, 'total_minor' => $net, 'tax_bps' => $rate];
+        }
+        if ($discount > $subtotal) {
+            throw ValidationException::withMessages(['discount_minor' => 'The discount cannot exceed the item subtotal.']);
+        }
+        $this->allocateDiscount($lines, $discount, $subtotal, 'discount_minor');
+        $total = 0;
+        foreach ($lines as $line) {
+            $taxable = (int) $line['discounted_total_minor'];
+            $total += $taxable + $this->taxFor($taxable, (int) $line['tax_bps']);
+        }
+
+        return $total;
+    }
+
     public function receiptEndpoint(Request $request, Workspace $workspace, int $sale)
     {
         $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
@@ -931,7 +975,7 @@ class SalesController
         }, 3);
     }
 
-    private function normalizeItems(array $items): array
+    public function normalizeItems(array $items): array
     {
         usort($items, fn (array $a, array $b) => (int) $a['product_id'] <=> (int) $b['product_id']);
 
@@ -956,7 +1000,7 @@ class SalesController
         }, $items);
     }
 
-    private function validateSaleItemCapabilities(Workspace $workspace, array $items): void
+    public function validateSaleItemCapabilities(Workspace $workspace, array $items): void
     {
         $capabilities = $workspace->capabilities();
         $products = $workspace->records('products')
@@ -1038,7 +1082,7 @@ class SalesController
         throw ValidationException::withMessages(['items' => "Variant $variantId is not available for product {$product->id}."]);
     }
 
-    private function weightToMilli(string $weight): int
+    public function weightToMilli(string $weight): int
     {
         if (preg_match('/\A([0-9]+)(?:\.([0-9]{1,3}))?\z/D', $weight, $matches) !== 1) {
             throw ValidationException::withMessages(['weight' => 'Weight must be a positive number with at most three decimal places.']);

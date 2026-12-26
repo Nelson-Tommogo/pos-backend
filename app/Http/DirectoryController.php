@@ -313,8 +313,8 @@ class DirectoryController
             $product->stock_qty = (float) (clone $inventory)->sum('quantity');
             $product->available_stock_qty = (float) $inventory->sum(DB::raw('quantity - reserved_quantity'));
         }
-        $product->stock_qty = (float) $product->stock_qty;
-        $product->available_stock_qty = (float) $product->available_stock_qty;
+        $product->stock_qty = $this->quantityResponse($product->stock_qty);
+        $product->available_stock_qty = $this->quantityResponse($product->available_stock_qty);
         $product->tax_category = $product->tax_category_id === null
             ? null
             : DB::table('tax_categories')->where('shop_id', $product->shop_id)
@@ -324,6 +324,13 @@ class DirectoryController
         unset($product->image_path);
 
         return $product;
+    }
+
+    private function quantityResponse(int|float|string $quantity): int|float
+    {
+        $number = round((float) $quantity, 3);
+
+        return $number === (float) (int) $number ? (int) $number : $number;
     }
 
     public function rules(Workspace $workspace, string $resource, ?int $id): array
