@@ -115,6 +115,7 @@ class SalesController
                 'shop_id' => $workspace->shop,
                 'branch_id' => $branch,
                 'register_id' => $registerId,
+                'device_id' => $data['device_id'] ?? null,
                 'user_id' => $workspace->user->id,
                 'client_uuid' => $data['client_uuid'],
                 'request_hash' => $requestHash,
@@ -143,10 +144,8 @@ class SalesController
             $this->authorizeCartMutation($workspace, $cart);
             abort_if($cart->state !== 'draft', 409, 'A completed cart cannot be changed.');
 
-            $requestHash = hash('sha256', json_encode([(int) $cart->branch_id, $items], JSON_THROW_ON_ERROR));
-            $workspace->records('sale_carts')->where('id', $sale)->update([
+                $workspace->records('sale_carts')->where('id', $sale)->update([
                 'items' => json_encode($items, JSON_THROW_ON_ERROR),
-                'request_hash' => $requestHash,
                 'approved_prices' => '{}',
                 'price_approved_by' => null,
                 'price_approved_at' => null,
@@ -235,6 +234,7 @@ class SalesController
             'customer.phone' => 'nullable|string|max:60',
             'customer.email' => 'nullable|email|max:255',
             'email_receipt' => 'sometimes|boolean',
+            'device_id' => 'nullable|string|max:120',
             'loyalty_points_redeemed' => 'sometimes|integer|between:0,100000000000',
             'method' => ['required_without:tenders', 'prohibited_with:tenders', Rule::in([...self::TENDER_METHODS, 'credit'])],
             'reference' => 'nullable|string|max:160',
@@ -270,7 +270,7 @@ class SalesController
             $payload = $completion + [
                 'branch_id' => (int) $cart->branch_id,
                 'register_id' => $cart->register_id === null ? null : (int) $cart->register_id,
-                'device_id' => $request->input('device_id'),
+                'device_id' => $completion['device_id'] ?? $cart->device_id,
                 'items' => json_decode($cart->items, true, flags: JSON_THROW_ON_ERROR),
                 'discount_minor' => (int) $cart->discount_minor,
             ];

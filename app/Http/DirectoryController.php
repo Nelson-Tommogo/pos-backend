@@ -235,7 +235,10 @@ class DirectoryController
             $query->select('id', 'shop_id', 'name', 'email', 'phone', 'address', 'loyalty_points');
         }
         if ($resource === 'products' && in_array($workspace->user->role, ['cashier', 'teller'], true)) {
-            $query->select('id', 'shop_id', 'name', 'sku', 'barcode', 'category', 'variant', 'price_minor', 'image_path');
+            $query->select(
+                'id', 'shop_id', 'name', 'sku', 'barcode', 'category', 'variant', 'variants',
+                'price_minor', 'tax_bps', 'tax_inclusive', 'unit', 'active', 'low_stock_threshold', 'image_path',
+            );
         }
 
         return $query;
@@ -243,6 +246,7 @@ class DirectoryController
 
     private function productResponse(object $product): object
     {
+        $product->variants = json_decode($product->variants, true, flags: JSON_THROW_ON_ERROR);
         $product->image_url = $product->image_path === null ? null : Storage::disk('public')->url($product->image_path);
         unset($product->image_path);
 

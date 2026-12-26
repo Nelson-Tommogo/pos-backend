@@ -44,6 +44,7 @@ CREATE TABLE sale_carts (
     shop_id bigint NOT NULL REFERENCES shops,
     branch_id bigint NOT NULL,
     register_id bigint,
+    device_id varchar(120),
     user_id bigint NOT NULL,
     client_uuid uuid NOT NULL,
     request_hash char(64) NOT NULL,
