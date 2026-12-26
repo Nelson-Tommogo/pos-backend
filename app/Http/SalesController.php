@@ -238,11 +238,13 @@ class SalesController
             'loyalty_points_redeemed' => 'sometimes|integer|between:0,100000000000',
             'method' => ['required_without:tenders', 'prohibited_with:tenders', Rule::in([...self::TENDER_METHODS, 'credit'])],
             'reference' => 'nullable|string|max:160',
+            'amount_tendered_minor' => 'sometimes|integer|between:1,2000000000000000',
             'gift_card_code' => 'required_if:method,gift_card|prohibited_unless:method,gift_card|string|max:64',
             'tenders' => 'required_without:method|prohibited_with:method|array|list|min:1|max:5',
-            'tenders.*' => 'required|array:method,amount_minor,reference,gift_card_code',
+            'tenders.*' => 'required|array:method,amount_minor,amount_tendered_minor,reference,gift_card_code',
             'tenders.*.method' => ['required', Rule::in([...self::TENDER_METHODS, 'credit'])],
             'tenders.*.amount_minor' => 'required|integer|between:1,2000000000000000',
+            'tenders.*.amount_tendered_minor' => 'sometimes|integer|between:1,2000000000000000',
             'tenders.*.reference' => 'nullable|string|max:160',
             'tenders.*.gift_card_code' => 'nullable|string|max:64',
         ]);
@@ -387,9 +389,10 @@ class SalesController
             'reference' => 'nullable|string|max:160',
             'gift_card_code' => 'required_if:method,gift_card|prohibited_unless:method,gift_card|string|max:64',
             'tenders' => 'required_without:method|prohibited_with:method|array|list|min:1|max:5',
-            'tenders.*' => 'required|array:method,amount_minor,reference,gift_card_code',
+            'tenders.*' => 'required|array:method,amount_minor,amount_tendered_minor,reference,gift_card_code',
             'tenders.*.method' => ['required', Rule::in([...self::TENDER_METHODS, 'credit'])],
             'tenders.*.amount_minor' => 'required|integer|between:1,2000000000000000',
+            'tenders.*.amount_tendered_minor' => 'sometimes|integer|between:1,2000000000000000',
             'tenders.*.reference' => 'nullable|string|max:160',
             'tenders.*.gift_card_code' => 'nullable|string|max:64',
         ]);
@@ -422,6 +425,7 @@ class SalesController
         $hashData = [
             $branch, (int) ($data['customer_id'] ?? 0), $customerDetails, $data['items'],
             $data['method'] ?? null, $data['reference'] ?? null, $data['gift_card_code'] ?? null,
+            $data['amount_tendered_minor'] ?? null,
         ];
         if (isset($data['tenders'])) {
             $hashData[] = $data['tenders'];
@@ -543,11 +547,21 @@ class SalesController
             $tenders = $data['tenders'] ?? [[
                 'method' => $data['method'],
                 'amount_minor' => $total,
+                'amount_tendered_minor' => $data['amount_tendered_minor'] ?? $total,
                 'reference' => $data['reference'] ?? null,
                 'gift_card_code' => $data['gift_card_code'] ?? null,
             ]];
             if (array_sum(array_column($tenders, 'amount_minor')) !== $total) {
                 throw ValidationException::withMessages(['tenders' => 'Tender amounts must equal the sale total.']);
+            }
+            foreach ($tenders as $tender) {
+                if ($tender['method'] === 'cash') {
+                    if ((int) ($tender['amount_tendered_minor'] ?? $tender['amount_minor']) < (int) $tender['amount_minor']) {
+                        throw ValidationException::withMessages(['tenders' => 'Cash tendered cannot be less than the amount due.']);
+                    }
+                } elseif (isset($tender['amount_tendered_minor'])) {
+                    throw ValidationException::withMessages(['tenders' => 'Only cash tenders may include an amount tendered.']);
+                }
             }
             $creditAmount = array_sum(array_map(
                 fn (array $tender) => $tender['method'] === 'credit' ? (int) $tender['amount_minor'] : 0,
@@ -592,9 +606,12 @@ class SalesController
                 throw ValidationException::withMessages(['customer.email' => 'Provide an email address to send the receipt.']);
             }
 
+            $receiptNumber = $this->nextReceiptNumber($workspace, $branch, $shop->timezone);
             $sale = DB::table('sales')->insertGetId([
                 'shop_id' => $workspace->shop,
                 'branch_id' => $branch,
+                'register_id' => $registerId,
+                'device_id' => $data['device_id'] ?? null,
                 'user_id' => $workspace->user->id,
                 'customer_id' => $customer?->id,
                 'customer' => $details === [] ? null : json_encode($details, JSON_THROW_ON_ERROR),
@@ -603,6 +620,8 @@ class SalesController
                 'shift_id' => $shift?->id,
                 'currency' => $shop->currency,
                 'tax_bps' => $shop->tax_bps,
+                'receipt_number' => $receiptNumber,
+                'sync_status' => 'synced',
                 'branding' => json_encode((array) json_decode($shop->receipt) + ['name' => $shop->name], JSON_THROW_ON_ERROR),
                 'subtotal_minor' => $subtotal,
                 'discount_minor' => $discount,
@@ -612,6 +631,7 @@ class SalesController
                 'tax_minor' => $tax,
                 'total_minor' => $total,
                 'items' => json_encode($items, JSON_THROW_ON_ERROR),
+                'finalized_at' => now(),
             ]);
             foreach ($items as $item) {
                 $inventory->move($workspace, $branch, $item['product_id'], -$item['quantity'], 'sale', $sale);
@@ -670,6 +690,9 @@ class SalesController
                     $tender['reference'] ?? (isset($tender['gift_card_code']) ? 'gift-card-'.substr(strtoupper($tender['gift_card_code']), -4) : null),
                     $customer?->id,
                     $sale,
+                    tendered: $tender['method'] === 'cash'
+                        ? (int) ($tender['amount_tendered_minor'] ?? $tender['amount_minor'])
+                        : null,
                     shift: $shift?->id,
                     giftCard: $giftCardsByTender[$tenderIndex] ?? null,
                 );
