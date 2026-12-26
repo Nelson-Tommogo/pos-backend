@@ -153,6 +153,9 @@ Available shop roles: `administrator`, `branch_manager`, `store_manager`, `cashi
 | `GET` | `/{resource}/{id}` | Read one record. |
 | `POST` | `/{resource}` | Create a record. |
 | `PATCH` | `/{resource}/{id}` | Update a record. |
+| `PUT` | `/products/{id}` | Administrator-only product update. |
+| `GET` | `/products/lookup?barcode=value` | Indexed exact barcode lookup; inactive products return `404`. |
+| `GET` | `/products/search?q=prefix` | Indexed active product prefix search by name/SKU, with exact barcode matching; at most 50 results. |
 | `GET` | `/{resource}/template` | Download CSV template for `products`, `users`, `customers`, or `suppliers`. |
 | `POST` | `/{resource}/import` | Multipart field `file`; CSV or XLSX, up to 5 MB and 500 rows. |
 | `POST` | `/products/{id}/image` | Multipart image field `image`; stock roles. |
@@ -161,7 +164,7 @@ Available shop roles: `administrator`, `branch_manager`, `store_manager`, `cashi
 Typical fields:
 
 - Branch: `name`, optional `address`.
-- Product: `name`, `sku`, optional `barcode`, `category`, `variant`, `price_minor`, `cost_minor`.
+- Product: `name`, `sku`, optional `barcode`, `category`, legacy `variant`, `variants` (array of `{ "size", "color" }`), `unit` (`piece` or `kg`), `active`, `price_minor`, `cost_minor`, optional `tax_bps` (falls back to shop tax), `tax_inclusive`, and `low_stock_threshold`. `stock_qty` in product responses is derived from branch inventory (branch-scoped for staff).
 - Customer/supplier: `name`, optional `email`, `phone`, `address`. Shop administrators can additionally set customer `credit_limit_minor`.
 - Expense: `branch_id`, `description`, `amount_minor`, `incurred_on` (`YYYY-MM-DD`).
 - Import templates are the source of truth for exact column names. Imports are atomic: a row validation error prevents the import from committing.
@@ -191,14 +194,28 @@ Typical fields:
 | `POST` | `/registers` | Manager/admin; `{ "branch_id": 1, "assigned_user_id": 2, "name": "Main till" }`. |
 | `PATCH` | `/registers/{register}` | Manager/admin; update `name`, `assigned_user_id`, or `active`. |
 | `POST` | `/registers/{register}/shifts` | Assigned cashier/teller; `{ "idempotency_key": "<uuid>", "opening_cash_minor": 0 }`. |
+| `GET` | `/shifts/current` | Get the signed-in cashier's active shift, or `{ "shift": null }`. |
 | `GET` | `/shifts/{shift}` | Read shift details. |
+| `GET` | `/shifts/{shift}/report` | Manager/admin shift reconciliation and payment breakdown. |
 | `POST` | `/shifts/{shift}/cash-movements` | `{ "idempotency_key": "<uuid>", "direction": "in", "reason": "paid_in", "amount_minor": 5000, "note": "..." }`; reasons: `paid_in`, `payout`, `drop`. |
 | `POST` | `/shifts/{shift}/close` | Assigned cashier/teller; `{ "idempotency_key": "<uuid>", "counted_cash_minor": 12500, "close_note": "optional" }`. |
 | `POST` | `/sales/checkout` | Sales roles; example below. |
+| `POST` | `/sales` | Create an editable draft with `client_uuid`, `branch_id`, optional `register_id`, `device_id`, and optional `items`. |
+| `PATCH` | `/sales/{sale}` | Replace the draft's item list; completed sales are immutable. |
+| `POST` | `/sales/{sale}/discount` | Manager/admin only; `{ "discount_minor": 500 }`. |
+| `POST` | `/sales/{sale}/override-price` | Manager/admin price approval; `{ "product_id": 1, "price_minor": 900, "reason": "..." }`. |
+| `POST` | `/sales/{sale}/complete` | Finalize a draft with an `idempotency_key` and the normal checkout tender/customer fields. Stock, payments, and receipt are committed atomically. |
+| `POST` | `/sync/sales` | Replay up to 50 offline sale requests using each local `client_uuid`; server price/stock are authoritative and each result is `synced` or `conflict`. |
 | `GET` | `/sales` or `/sales/{id}` | Read/filter sales. |
+| `GET` | `/sales/{sale}/receipt?reprint=1` | Return the immutable finalized receipt snapshot, same sequential receipt number, with `is_reprint: true`. |
 | `GET` | `/receipts` or `/receipts/{id}` | Read/filter receipt records. |
 | `GET` | `/sales/{sale}/returns` | List returns for a sale. |
 | `POST` | `/sales/{sale}/returns` | Sales roles; return lines from the original sale. |
+| `POST` | `/sales/{sale}/refund` | Manager/admin full refund; restocks remaining units atomically and reverses the selected payment when `payment_id` is provided (or uniquely inferred). |
+| `POST` | `/sales/{sale}/payments` | Add an idempotent pending settlement against an existing credit balance. |
+| `POST` | `/sales/{sale}/payments/{paymentId}/confirm` | Confirm a pending payment with its own idempotency key. |
+| `POST` | `/sales/{sale}/payments/{paymentId}/fail` | Mark a pending payment failed (manual terminal fallback). |
+| `POST` | `/sales/{sale}/payments/{paymentId}/refund` | Manager/admin; apply a payment reversal to an already-created return using `return_id` and an idempotency key. |
 | `GET` | `/payments` or `/payments/{id}` | Finance roles; read payments. |
 | `POST` | `/payments` | Finance roles; manual payment body below. |
 | `GET` | `/credit-customers` | Shop administrator; list customers with credit enabled. |
@@ -217,6 +234,8 @@ Checkout body:
 ```
 
 Immediate checkout tender methods are `cash`, `card`, `bank_transfer`, `credit`, and `gift_card`. Use either a single `method` (optionally with `reference`) or `tenders` as an array of `{ "method", "amount_minor", "reference" }`; gift-card tenders additionally require `gift_card_code`. Tender amounts must add up to the total calculated by the API. Credit sales also need `customer_id`. M-Pesa must use the payment-intent flow below; direct unverified `mpesa` tenders are rejected. The API controls price, tax, totals, and stock deduction. If an active register exists for the branch, checkout requires that user's open `shift_id`.
+
+Cash may include `amount_tendered_minor` (or `tenders[].amount_tendered_minor`); it must be at least the amount applied, and the response records server-calculated `change_minor`. Product tax uses the product's optional `tax_bps` or the shop default. Inclusive prices extract tax from the listed price; exclusive prices add tax to the net price. Sale lines keep tax rate/inclusion snapshots for accurate returns.
 
 Managers (`administrator`, `branch_manager`, or `store_manager`) may supply an optional order-level `discount_minor`. It cannot exceed the item subtotal, is applied before tax, and is included in the idempotency hash. Cashiers cannot submit discounts. A customer returned by the customer directory includes `loyalty_points`; checkout may supply `customer_id` and `loyalty_points_redeemed`. The API earns one point per 100 minor units of item subtotal after discounts (rounded down), and redeems one point for one minor unit before tax. Redemption requires sufficient customer points and cannot exceed the remaining item subtotal. Partial/full returns proportionally restore redeemed points and reverse earned points. If previously earned points have already been spent, a return can make the balance negative; points cannot be redeemed until future earnings bring it positive.
 
@@ -250,7 +269,7 @@ M-Pesa checkout uses a provider intent instead of recording an unverified `mpesa
 
 An accepted intent returns `202` with its id, `state`, amount, and expiry. It reserves the requested stock for 10 minutes. A verified successful Daraja query atomically converts the reservation into a sale and payment; provider failures release it. At expiry, the reservation is released and the intent moves to `review`; late or ambiguous confirmations remain in review and do not create a sale. Run Laravel's scheduler so `pos:reconcile-sale-payments` can reconcile pending attempts and release expired reservations. Do not retry an intent by posting the same key to `/sales/checkout`. M-Pesa intents require a KES shop and a whole-shilling total. Configure `MPESA_CALLBACK_URL` as the public HTTPS URL for `/api/v1/payments/mpesa/callback`; card processor authorization is not implemented by this M-Pesa integration.
 
-Offline mode remains limited to browser-local drafts. The backend does not accept or replay completed offline sales; clients must reconnect and submit a fresh checkout, which revalidates current stock and uses server idempotency.
+Offline clients can persist drafts locally and replay them through `POST /sync/sales`. Send an array of complete checkout-shaped records with `client_uuid` in place of `idempotency_key`, plus `branch_id`, `items`, and payment fields. The UUID deduplicates retries. The server rechecks current active product prices, stock, shift, and permissions; it does not trust client totals or timestamps. Sync results include the authoritative sale and receipt number, or a conflict with validation details.
 
 Returns require `idempotency_key`, the user's open `shift_id`, `refund_method`, and `items` containing original `product_id` and `quantity`. Optional fields are `reference`, `note`, and boolean `restock`. A refund does not initiate a card or mobile-money provider transaction.
 
@@ -289,6 +308,8 @@ Manual M-Pesa payment/repayment records are rejected; provider settlement must c
 | `POST` | `/billing/mpesa/callback` | Public provider callback; not a frontend payment endpoint. |
 
 Report filters include `from`, `to`, `timezone`, `branch_id`, `salesperson_id`, `customer_id`, `product_id`, and `payment_method`. Use either date filters or both `from_at` and `to_at` timestamps; timestamps include seconds and a UTC offset, and the end is exclusive. Default timezone is `Africa/Nairobi`.
+
+Dedicated summaries are also available at `GET /reports/sales/today`, `GET /reports/sales?from=YYYY-MM-DD&to=YYYY-MM-DD`, `GET /reports/products/top`, and `GET /reports/shifts/{id}`. Reports include finalized sales and confirmed payment totals only.
 
 Subscription billing and retail M-Pesa intents require configured Daraja credentials and a reachable HTTPS callback URL. Retail checkout `method: "mpesa"` is rejected; use `POST /sales/payment-intents` to initiate STK Push and only settle after provider reconciliation.
 
