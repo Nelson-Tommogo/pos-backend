@@ -88,6 +88,7 @@ the query string to request another page.
   "meta": null,
   "errors": {
     "status": 422,
+    "status": 422,
     "code": "validation_error",
     "message": "The given data was invalid.",
     "details": {
@@ -212,8 +213,8 @@ business rules.
 | `PUT`, `PATCH` | `/products/{id}` | Update product details. |
 | `GET` | `/products/lookup?barcode={barcode}` | Exact barcode scan lookup. |
 | `GET` | `/products/search?q={prefix}` | Fast product name/SKU prefix search. |
-| `GET` | `/{resource}/template` | Download CSV template (file response, not enveloped). |
-| `POST` | `/{resource}/import` | Import CSV/XLSX via multipart `file`. |
+| `GET` | `/{resource}/template` | Download template for `products`, `users`, `customers`, or `suppliers` (file response, not enveloped). |
+| `POST` | `/{resource}/import` | Import `products`, `users`, `customers`, or `suppliers` via multipart `file`. |
 | `POST`, `DELETE` | `/products/{id}/image` | Upload/remove product image. |
 
 Product output includes calculated stock fields; stock is branch-specific.

@@ -7,6 +7,8 @@ See [POS architecture](docs/architecture.md) for domain boundaries, analytics de
 ## Contents
 
 - [Frontend API integration](API_README.md)
+- [POS API frontend guide and response envelope](API_FRONTEND_README.md)
+- [Roles and permissions frontend guide](ROLES_FRONTEND_README.md)
 - [Run locally](#run-locally)
 - [Run tests](#run-tests)
 - [First sale walkthrough](#first-sale-walkthrough)
@@ -24,7 +26,7 @@ See [POS architecture](docs/architecture.md) for domain boundaries, analytics de
 
 ## Run locally
 
-For frontend request examples and the complete route inventory, see [Frontend API integration](API_README.md).
+For the API response contract, endpoint map, and frontend helper, see [POS API frontend guide](API_FRONTEND_README.md). For detailed request bodies and workflows, see [Frontend API integration](API_README.md).
 
 Install PHP 8.4.1 or later with the Composer platform extensions, including `pdo_pgsql`, `simplexml`, and `zip`. Start PostgreSQL and create an empty database and an application login. For example, from a terminal where `psql -d postgres` connects as a PostgreSQL administrator:
 

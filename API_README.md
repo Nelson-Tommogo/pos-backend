@@ -60,46 +60,39 @@ Authorization: Bearer <token>
 
 `Authorization` is required for all endpoints except login, password recovery, and the M-Pesa callback. Omit `Content-Type` when sending `FormData`; the browser must add its multipart boundary.
 
-Example frontend helper:
+Example frontend helper (returns the standard response envelope):
 
 ```js
 const API_BASE = 'http://127.0.0.1:8000/api/v1';
 
-export async function api(path, { token, ...options } = {}) {
-  const headers = new Headers(options.headers);
+export async function api(path, { token, body, headers: suppliedHeaders, ...options } = {}) {
+  const headers = new Headers(suppliedHeaders);
   headers.set('Accept', 'application/json');
-
   if (token) headers.set('Authorization', `Bearer ${token}`);
 
-  if (options.body && !(options.body instanceof FormData)) {
+  const isForm = body instanceof FormData;
+  if (body !== undefined && !isForm) {
     headers.set('Content-Type', 'application/json');
-    options.body = JSON.stringify(options.body);
+    body = JSON.stringify(body);
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
-
-  if (response.status === 204) return null;
-
-  const body = await response.json();
-  if (!response.ok) {
-    const error = new Error(body.message ?? `Request failed (${response.status})`);
+  const response = await fetch(`${API_BASE}${path}`, { ...options, headers, body });
+  const result = await response.json();
+  if (!response.ok || result.errors) {
+    const error = new Error(result.errors?.message ?? `Request failed (${response.status})`);
     error.status = response.status;
-    error.errors = body.errors ?? {};
+    error.code = result.errors?.code;
+    error.details = result.errors?.details;
     throw error;
   }
-
-  return body;
+  return result;
 }
 
 const session = await api('/auth/login', {
   method: 'POST',
   body: { email: 'admin@omnipower.test', password: 'Omnipower-Demo-123!' },
 });
-
-const currentUser = await api('/me', { token: session.token });
+const currentUser = await api('/me', { token: session.data.token });
 ```
 
 Keep the returned token in the frontend's authenticated-session state and attach it to every authenticated request. Logout with `POST /auth/logout`; it revokes the current token. The API issues bearer tokens, not cookie-based browser sessions.
@@ -185,7 +178,7 @@ Validation error example (`422`):
 | `GET` | `/me` | Authenticated | Returns the signed-in user and role/shop/branch scope. |
 | `POST` | `/auth/logout` | Authenticated | Revokes the current token; returns `200` with `data: null`. |
 
-Login returns `{ "user": { ... }, "token": "..." }`. Tokens expire after 12 hours. Passwords must be at least 12 characters. Reset links are sent to the configured frontend URL; with the local `MAIL_MAILER=log` setup, check `storage/logs/laravel.log` for the link.
+Login returns an envelope whose `data` is `{ "user": { ... }, "token": "..." }`. Tokens expire after 12 hours. Passwords must be at least 12 characters. Reset links are sent to the configured frontend URL; with the local `MAIL_MAILER=log` setup, check `storage/logs/laravel.log` for the link.
 
 ## Shops, settings, and staff
 

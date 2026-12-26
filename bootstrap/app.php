@@ -22,9 +22,18 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
-        $exceptions->respond(
-            fn (\Symfony\Component\HttpFoundation\Response $response, Request $request) => ApiResponseEnvelope::wrap($response, $request),
-        );
+        $exceptions->respond(function (
+            \Symfony\Component\HttpFoundation\Response $response,
+            \Throwable $exception,
+            Request $request,
+        ): \Symfony\Component\HttpFoundation\Response {
+            if ($request->is('api/*')) {
+                $response->headers->set('Cache-Control', 'private, no-store');
+                $response->headers->set('X-Content-Type-Options', 'nosniff');
+            }
+
+            return ApiResponseEnvelope::wrap($response, $request);
+        });
         $exceptions->render(function (UniqueConstraintViolationException $exception, Request $request) {
             if ($request->is('api/*')) {
                 return response()->json(['message' => 'A record with the same unique value already exists.'], 409);
