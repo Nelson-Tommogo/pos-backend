@@ -32,7 +32,7 @@ Role and branch permissions are enforced by the API independently of frontend na
 
 Platform admins can call `GET /analytics` without selecting a shop. It returns a `shops` array containing an independent analytics report for each shop, including `shop_id`, `shop_name`, and that shop's `currency`; values in different currencies are never added together. Optional filters include `shop_id`, `branch_id`, `from`, `to`, `from_at`, `to_at`, `timezone`, `salesperson_id`, `customer_id`, `product_id`, and `payment_method`. A `branch_id` filter returns only the report for the shop that owns that branch. Shop-user analytics keeps its existing single-shop response shape and tenant scope.
 
-For other platform-admin shop-scoped reads, call `GET /shops` first, let the user select a shop, then add that shop's `shop_id` query parameter, for example `GET /sales?shop_id=1`. A missing or invalid `shop_id` returns `422` for these platform-admin requests. The same selection applies to sales, purchases, payments, inventory, directories, settings, registers, returns, subscription details, team, and `GET /audit-events?shop_id=1`. Platform admins can read selected-shop data but cannot perform shop operations; mutations must be made by an authorized shop user. Shop users remain scoped to their own shop even if a different `shop_id` is supplied.
+For platform-admin shop-scoped APIs, call `GET /shops` first, select a shop, then include its `shop_id`, for example `GET /sales?shop_id=1`. A missing or invalid `shop_id` returns `422`. Platform admins are the global control-plane role and can manage the selected business; shop administrators and staff remain restricted to their own shop even if a different `shop_id` is supplied.
 
 ## Frontend connection
 
@@ -150,13 +150,13 @@ Available built-in shop roles: `administrator`, `branch_manager`, `store_manager
 
 | Method | Route | Access / request |
 | --- | --- | --- |
-| `GET` | `/roles` | Role manager; list built-in and custom roles plus the assignable permission catalog. Platform admin must include `?shop_id={shop}`. |
-| `GET` | `/roles/{role}` | Role manager; read one role in the active shop scope. |
-| `POST` | `/roles` | Role manager; `{ "name": "Sales associate", "scope": "branch", "permissions": ["sales.read", "sales.create"] }`. Platform admin also supplies `shop_id`. |
-| `PUT` / `PATCH` | `/roles/{role}` | Role manager; update a custom role's `name`, `scope`, or `permissions`. Built-in roles are immutable. |
-| `DELETE` | `/roles/{role}` | Role manager; delete an unused custom role. Roles assigned to users cannot be deleted. |
+| `GET` | `/roles` | Shop administrator or platform admin; list built-in and custom roles plus the assignable permission catalog. Platform admin must include `?shop_id={shop}`. |
+| `GET` | `/roles/{role}` | Shop administrator or platform admin; read one role in the active shop scope. |
+| `POST` | `/roles` | Shop administrator or platform admin; `{ "name": "Sales associate", "scope": "branch", "permissions": ["sales.read", "sales.create"] }`. Platform admin also supplies `shop_id`. |
+| `PUT` / `PATCH` | `/roles/{role}` | Shop administrator or platform admin; update a custom role's `name`, `scope`, or `permissions`. Built-in roles are immutable. |
+| `DELETE` | `/roles/{role}` | Shop administrator or platform admin; delete an unused custom role. Roles assigned to users cannot be deleted. |
 
-`platform_admin` is a separate global account, cannot be created through shop role management, and must select a target shop for shop-scoped APIs. Shop administrators can only manage roles in their own shop. A custom role cannot grant permissions the acting user does not have. Built-in role names remain available for compatibility; users assigned custom roles store the returned `role_key` in their `role` field. `scope: "branch"` requires a branch assignment; `scope: "business"` is shop-wide. The backend checks the resolved role permissions and tenant/branch scope on protected actions; hiding a frontend control is not authorization.
+`platform_admin` is a separate global account, cannot be created through shop role management, and must select a target shop for shop-scoped APIs. It can manage roles and users in any selected shop. A shop administrator can manage roles and users only in their own shop. A custom role cannot grant permissions the acting user does not have. Each protected action checks its explicit permission; an unrelated permission shared with a built-in role does not grant that role's other access. Built-in role names remain available for compatibility; users assigned custom roles store the returned `role_key` in their `role` field. `scope: "branch"` requires a branch assignment; `scope: "business"` is shop-wide. The backend checks permissions and tenant/branch scope independently of frontend visibility.
 
 ## Directories and imports
 
