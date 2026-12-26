@@ -102,7 +102,7 @@ final class RoleCatalog
                 'permissions' => [
                     'sales.read', 'sales.read.all', 'payments.read', 'products.read', 'products.cost.read',
                     'customers.read', 'expenses.read', 'reports.read', 'shifts.read',
-                    'registers.read', 'purchases.read', 'suppliers.read', 'suppliers.manage',
+                    'registers.read', 'purchases.read', 'suppliers.read',
                 ],
             ],
             'stock_clerk' => [
@@ -110,7 +110,7 @@ final class RoleCatalog
                 'scope' => 'branch',
                 'permissions' => [
                     'products.read', 'products.cost.read', 'inventory.read',
-                    'inventory.manage', 'purchases.manage', 'suppliers.read',
+                    'inventory.manage', 'purchases.read', 'purchases.manage', 'suppliers.read', 'suppliers.manage',
                 ],
             ],
         ];

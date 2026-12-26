@@ -47,7 +47,7 @@ class SubscriptionController
 
     public function status(Workspace $workspace): array
     {
-        $workspace->authorizeRead(['administrator']);
+        $workspace->authorizePermission('shop.admin');
         $subscription = $workspace->records('shop_subscriptions')->first();
 
         return [
@@ -58,7 +58,7 @@ class SubscriptionController
 
     public function invoices(Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorizeRead(['administrator']);
+        $workspace->authorizePermission('shop.admin');
         $query = $workspace->records('subscription_invoices');
         if ($id === null) {
             return $query->orderByDesc('id')->paginate(50);
@@ -74,7 +74,7 @@ class SubscriptionController
 
     public function invoice(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('shop.admin');
         $data = $request->validate(['plan_id' => 'required|integer|min:1', 'idempotency_key' => 'required|uuid']);
         DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
         $query = $workspace->records('subscription_invoices');
@@ -100,7 +100,7 @@ class SubscriptionController
 
     public function cancel(Workspace $workspace, int $id)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('shop.admin');
         DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
         $query = $workspace->records('subscription_invoices')->where('id', $id);
         $invoice = (clone $query)->lockForUpdate()->firstOrFail();
@@ -114,7 +114,7 @@ class SubscriptionController
 
     public function start(Request $request, Workspace $workspace, SubscriptionPayments $payments, int $invoice)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('shop.admin');
         $data = $request->validate([
             'idempotency_key' => 'required|uuid',
             'phone' => ['required', 'string', 'regex:/\A(?:\+?254|0)[17][0-9]{8}\z/'],
@@ -127,7 +127,7 @@ class SubscriptionController
 
     public function reconcile(Workspace $workspace, SubscriptionPayments $payments, int $attempt)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('shop.admin');
         $record = $workspace->records('subscription_payment_attempts')->where('id', $attempt)->firstOrFail();
 
         return response()->json($this->publicAttempt($payments->reconcile($record)));

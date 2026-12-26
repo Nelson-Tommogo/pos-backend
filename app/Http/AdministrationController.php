@@ -93,10 +93,14 @@ class AdministrationController
     public function invite(Request $request, Workspace $workspace)
     {
         $workspace->authorizePermission('users.manage');
-        $user = $this->saveUser($workspace, $request->only('name', 'email', 'role', 'branch_id') + [
-            'password' => Str::random(48),
-        ]);
-        return response()->json($user, 201);
+
+        return DB::transaction(function () use ($request, $workspace) {
+            $user = $this->saveUser($workspace, $request->only('name', 'email', 'role', 'branch_id') + [
+                'password' => Str::random(48),
+            ]);
+
+            return response()->json($user, 201);
+        });
     }
 
     public function saveUser(Workspace $workspace, array $input, ?User $user = null): User
@@ -121,7 +125,7 @@ class AdministrationController
         ])->validate();
         $role = $data['role'] ?? $user?->role;
         $branch = array_key_exists('branch_id', $data) ? $data['branch_id'] : $user?->branch_id;
-        $roleRecord = $workspace->records('roles')->where('role_key', $role)->firstOrFail();
+        $roleRecord = $workspace->records('roles')->where('role_key', $role)->lockForUpdate()->firstOrFail();
         $rolePermissions = json_decode($roleRecord->permissions, true, flags: JSON_THROW_ON_ERROR);
         if (! $workspace->isPlatformAdmin() && ! $workspace->hasPermission('shop.admin')
             && array_diff($rolePermissions, RoleCatalog::forUser($workspace->user)) !== []) {
@@ -144,7 +148,7 @@ class AdministrationController
             $candidate = clone $user;
             $candidate->role = $role;
             if ((int) $data['branch_id'] !== (int) $user->branch_id
-                || ! $workspace->userHasAnyRole($candidate, Workspace::SALES)) {
+                || ! in_array('sales.create', RoleCatalog::forUser($candidate), true)) {
                 throw ValidationException::withMessages(['role' => 'Reassign registers before changing this user\'s branch or role.']);
             }
         }

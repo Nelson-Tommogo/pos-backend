@@ -333,7 +333,7 @@ class SalesController
 
     public function sync(Request $request, Workspace $workspace, InventoryController $inventory, PaymentsController $payments)
     {
-        $workspace->authorizePermission('sales.create');
+        $workspace->authorizePermission('sales.sync');
         $data = $request->validate([
             'sales' => 'required|array|list|min:1|max:50',
             'sales.*' => 'required|array',
