@@ -136,7 +136,7 @@ class PaymentsController
             if ($saleRecord->customer_id !== null) {
                 $account = $workspace->records('customers')->where('id', $saleRecord->customer_id)->lockForUpdate()->firstOrFail();
                 if ((int) $payment->amount_minor > (int) $account->balance_minor) {
-                    throw ValidationException::withMessages(['amount_minor' => 'The payment exceeds the customer's outstanding balance.']);
+                    throw ValidationException::withMessages(["amount_minor" => "The payment exceeds the customer's outstanding balance."]);
                 }
                 $workspace->records('customers')->where('id', $account->id)->decrement('balance_minor', $payment->amount_minor);
             }
