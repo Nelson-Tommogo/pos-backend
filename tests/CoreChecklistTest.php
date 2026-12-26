@@ -1,0 +1,212 @@
+<?php
+
+namespace Tests;
+
+use Illuminate\Support\Facades\DB;
+
+final class CoreChecklistTest extends PostgresCase
+{
+    public function testIndexedProductFieldsAndManagerApprovedCartCompletion(): void
+    {
+        [$admin] = $this->shop($this->platform(), 'catalog-cart');
+        $branch = $this->branch($admin);
+        [$cashier] = $this->cashier($admin, $branch);
+        $cashierId = DB::table('users')->where('email', 'cashier@example.test')->value('id');
+        $product = $this->api(201, 'POST', 'products', [
+            'name' => 'White Tea',
+            'sku' => 'WHITE-TEA',
+            'barcode' => '880001',
+            'unit' => 'kg',
+            'tax_bps' => 1600,
+            'tax_inclusive' => true,
+            'variants' => [['size' => 'large', 'color' => 'white']],
+            'low_stock_threshold' => 2,
+            'price_minor' => 11600,
+            'cost_minor' => 4000,
+        ], $admin);
+        $productId = $product['id'];
+        $this->assertSame('kg', $product['unit']);
+        $this->assertSame([['size' => 'large', 'color' => 'white']], $product['variants']);
+        $this->assertSame($productId, $this->api(200, 'GET', 'products/lookup?barcode=880001', token: $cashier)['id']);
+        $this->assertSame($productId, $this->api(200, 'GET', 'products/search?q=white', token: $cashier)[0]['id']);
+        $this->api(403, 'PUT', "products/$productId", ['price_minor' => 10000], $cashier);
+        $this->api(200, 'POST', 'inventory/adjustments', [
+            'branch_id' => $branch, 'product_id' => $productId, 'delta' => 3, 'note' => 'Opening stock',
+        ], $admin);
+
+        $register = $this->api(201, 'POST', 'registers', [
+            'branch_id' => $branch, 'assigned_user_id' => $cashierId, 'name' => 'Catalog counter',
+        ], $admin)['id'];
+        $shift = $this->api(201, 'POST', "registers/$register/shifts", [
+            'idempotency_key' => $this->key(), 'opening_cash_minor' => 0,
+        ], $cashier)['id'];
+        $clientUuid = $this->key();
+        $cartPayload = [
+            'client_uuid' => $clientUuid,
+            'branch_id' => $branch,
+            'register_id' => $register,
+            'device_id' => 'register-01',
+            'items' => [['product_id' => $productId, 'quantity' => 1]],
+        ];
+        $cart = $this->api(201, 'POST', 'sales', $cartPayload, $cashier);
+        $this->assertSame($cart['id'], $this->api(200, 'POST', 'sales', $cartPayload, $cashier)['id']);
+        $this->api(403, 'POST', "sales/{$cart['id']}/override-price", [
+            'product_id' => $productId, 'price_minor' => 10000, 'reason' => 'Manager approval required',
+        ], $cashier);
+        $this->api(200, 'POST', "sales/{$cart['id']}/discount", ['discount_minor' => 0], $admin);
+        $this->api(200, 'POST', "sales/{$cart['id']}/override-price", [
+            'product_id' => $productId, 'price_minor' => 10000, 'reason' => 'Approved promotion',
+        ], $admin);
+        $completion = [
+            'idempotency_key' => $this->key(),
+            'shift_id' => $shift,
+            'method' => 'cash',
+            'amount_tendered_minor' => 12000,
+        ];
+        $sale = $this->api(201, 'POST', "sales/{$cart['id']}/complete", $completion, $cashier);
+        $this->assertSame(8621, $sale['subtotal_minor']);
+        $this->assertSame(1379, $sale['tax_minor']);
+        $this->assertSame(10000, $sale['total_minor']);
+        $this->assertNotEmpty($sale['receipt_number']);
+        $this->assertSame(2000, $sale['payments'][0]['change_minor']);
+        $this->assertSame('register-01', $sale['device_id']);
+        $this->assertSame(2, $this->api(200, 'GET', "inventory/$branch/$productId", token: $admin)['quantity']);
+
+        $retry = $this->api(200, 'POST', "sales/{$cart['id']}/complete", $completion, $cashier);
+        $this->assertSame($sale['id'], $retry['id']);
+        $this->api(409, 'POST', "sales/{$cart['id']}/complete", array_replace($completion, ['idempotency_key' => $this->key()]), $cashier);
+        $reprint = $this->api(200, 'GET', "sales/{$sale['id']}/receipt?reprint=1", token: $cashier);
+        $this->assertTrue($reprint['is_reprint']);
+        $this->assertSame($sale['receipt_number'], $reprint['receipt_number']);
+        $this->api(409, 'PATCH', "sales/{$cart['id']}", [
+            'items' => [['product_id' => $productId, 'quantity' => 1]],
+        ], $cashier);
+    }
+
+    public function testOfflineSyncPaymentStateAndCurrentShiftReport(): void
+    {
+        [$admin] = $this->shop($this->platform(), 'sync-payments');
+        $branch = $this->branch($admin);
+        [$cashier] = $this->cashier($admin, $branch);
+        $cashierId = DB::table('users')->where('email', 'cashier@example.test')->value('id');
+        $product = $this->api(201, 'POST', 'products', [
+            'name' => 'Coffee', 'sku' => 'SYNC-COFFEE', 'price_minor' => 1000, 'cost_minor' => 400,
+        ], $admin)['id'];
+        $this->api(200, 'POST', 'inventory/adjustments', [
+            'branch_id' => $branch, 'product_id' => $product, 'delta' => 10, 'note' => 'Opening stock',
+        ], $admin);
+        $register = $this->api(201, 'POST', 'registers', [
+            'branch_id' => $branch, 'assigned_user_id' => $cashierId, 'name' => 'Sync counter',
+        ], $admin)['id'];
+        $shift = $this->api(201, 'POST', "registers/$register/shifts", [
+            'idempotency_key' => $this->key(), 'opening_cash_minor' => 2000,
+        ], $cashier)['id'];
+        $this->assertSame($shift, $this->api(200, 'GET', 'shifts/current', token: $cashier)['shift']['id']);
+
+        $offlineSale = [
+            'client_uuid' => $this->key(),
+            'branch_id' => $branch,
+            'device_id' => 'offline-register',
+            'shift_id' => $shift,
+            'items' => [['product_id' => $product, 'quantity' => 1]],
+            'method' => 'cash',
+        ];
+        $sync = ['sales' => [$offlineSale]];
+        $first = $this->api(200, 'POST', 'sync/sales', $sync, $cashier)['sales'][0];
+        $second = $this->api(200, 'POST', 'sync/sales', $sync, $cashier)['sales'][0];
+        $this->assertSame('synced', $first['sync_status']);
+        $this->assertSame($first['sale']['id'], $second['sale']['id']);
+        $this->assertSame(9, $this->api(200, 'GET', "inventory/$branch/$product", token: $admin)['quantity']);
+        $this->assertSame(1, $this->api(200, 'GET', "reports/sales/today?timezone=Africa%2FNairobi", token: $admin)['totals']['sale_count']);
+        $topProduct = $this->api(200, 'GET', 'reports/products/top', token: $admin)['products'][0]['product_id'];
+        $this->assertSame($product, (int) $topProduct);
+
+        $customer = $this->api(201, 'POST', 'customers', [
+            'name' => 'Credit customer', 'credit_limit_minor' => 5000,
+        ], $admin)['id'];
+        $creditSale = $this->api(201, 'POST', 'sales/checkout', [
+            'idempotency_key' => $this->key(),
+            'branch_id' => $branch,
+            'shift_id' => $shift,
+            'customer_id' => $customer,
+            'items' => [['product_id' => $product, 'quantity' => 1]],
+            'method' => 'credit',
+        ], $cashier);
+        $paymentRequest = [
+            'idempotency_key' => $this->key(),
+            'method' => 'cash',
+            'amount_minor' => 400,
+            'amount_tendered_minor' => 500,
+            'shift_id' => $shift,
+        ];
+        $payment = $this->api(201, 'POST', "sales/{$creditSale['id']}/payments", $paymentRequest, $cashier);
+        $this->assertSame('pending', $payment['status']);
+        $this->assertSame(100, $payment['change_minor']);
+        $this->assertSame($payment['id'], $this->api(200, 'POST', "sales/{$creditSale['id']}/payments", $paymentRequest, $cashier)['id']);
+        $confirmation = ['idempotency_key' => $this->key()];
+        $confirmed = $this->api(200, 'POST', "sales/{$creditSale['id']}/payments/{$payment['id']}/confirm", $confirmation, $cashier);
+        $this->assertSame('confirmed', $confirmed['status']);
+        $this->assertSame('confirmed', $this->api(200, 'POST', "sales/{$creditSale['id']}/payments/{$payment['id']}/confirm", $confirmation, $cashier)['status']);
+        $this->assertSame(600, (int) DB::table('customers')->where('id', $customer)->value('balance_minor'));
+        $report = $this->api(200, 'GET', "reports/shifts/$shift", token: $admin);
+        $this->assertSame(3400, $report['expected_cash_minor']);
+        $this->api(409, 'POST', "registers/".(
+            $this->api(201, 'POST', 'registers', [
+                'branch_id' => $branch, 'assigned_user_id' => $cashierId, 'name' => 'Second cashier till',
+            ], $admin)['id']
+        ).'/shifts', [
+            'idempotency_key' => $this->key(), 'opening_cash_minor' => 0,
+        ], $cashier);
+    }
+
+    public function testFullRefundRestocksAndReversesPaymentExactlyOnce(): void
+    {
+        [$admin] = $this->shop($this->platform(), 'refund-flow');
+        $branch = $this->branch($admin);
+        $managerUser = $this->api(201, 'POST', 'users', [
+            'name' => 'Branch manager',
+            'email' => 'branch-manager@example.test',
+            'password' => self::PASSWORD,
+            'role' => 'branch_manager',
+            'branch_id' => $branch,
+        ], $admin);
+        $manager = $this->api(200, 'POST', 'auth/login', [
+            'email' => 'branch-manager@example.test',
+            'password' => self::PASSWORD,
+        ])['token'];
+        $product = $this->api(201, 'POST', 'products', [
+            'name' => 'Refund item', 'sku' => 'REFUND-ITEM', 'price_minor' => 1000, 'cost_minor' => 400,
+        ], $admin)['id'];
+        $this->api(200, 'POST', 'inventory/adjustments', [
+            'branch_id' => $branch, 'product_id' => $product, 'delta' => 2, 'note' => 'Opening stock',
+        ], $admin);
+        $register = $this->api(201, 'POST', 'registers', [
+            'branch_id' => $branch, 'assigned_user_id' => $managerUser['id'], 'name' => 'Manager till',
+        ], $admin)['id'];
+        $shift = $this->api(201, 'POST', "registers/$register/shifts", [
+            'idempotency_key' => $this->key(), 'opening_cash_minor' => 5000,
+        ], $manager)['id'];
+        $sale = $this->api(201, 'POST', 'sales/checkout', [
+            'idempotency_key' => $this->key(),
+            'branch_id' => $branch,
+            'shift_id' => $shift,
+            'items' => [['product_id' => $product, 'quantity' => 1]],
+            'method' => 'cash',
+        ], $manager);
+        $refundRequest = [
+            'idempotency_key' => $this->key(),
+            'shift_id' => $shift,
+            'refund_method' => 'cash',
+        ];
+        $refund = $this->api(201, 'POST', "sales/{$sale['id']}/refund", $refundRequest, $manager);
+        $this->assertSame(1000, $refund['total_minor']);
+        $this->assertSame(2, $this->api(200, 'GET', "inventory/$branch/$product", token: $admin)['quantity']);
+        $payment = DB::table('payments')->where('sale_id', $sale['id'])->first();
+        $this->assertSame('refunded', $payment->status);
+        $this->assertSame(1000, (int) $payment->refunded_minor);
+
+        $retry = $this->api(200, 'POST', "sales/{$sale['id']}/refund", $refundRequest, $manager);
+        $this->assertSame($refund['id'], $retry['id']);
+        $this->assertSame(2, $this->api(200, 'GET', "inventory/$branch/$product", token: $admin)['quantity']);
+    }
+}

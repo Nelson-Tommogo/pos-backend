@@ -139,6 +139,11 @@ FROM (
     FROM sales
 ) AS numbered
 WHERE numbered.id = sale.id;
+
+INSERT INTO receipt_counters (shop_id, branch_id, receipt_date, next_number)
+SELECT shop_id, branch_id, (created_at AT TIME ZONE 'Africa/Nairobi')::date, count(*) + 1
+FROM sales
+GROUP BY shop_id, branch_id, (created_at AT TIME ZONE 'Africa/Nairobi')::date;
 SQL);
     }
 

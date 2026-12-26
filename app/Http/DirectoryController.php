@@ -62,9 +62,9 @@ class DirectoryController
 
     public function lookup(Request $request, Workspace $workspace)
     {
-        $workspace->authorizeDirectoryRead('products');
+        $query = $this->query($workspace, 'products');
         $data = $request->validate(['barcode' => 'required|string|max:120']);
-        $product = $workspace->records('products')->where('barcode', $data['barcode'])->first();
+        $product = $query->where('barcode', $data['barcode'])->first();
 
         abort_if($product === null || ! $product->active, 404);
 
@@ -73,10 +73,10 @@ class DirectoryController
 
     public function search(Request $request, Workspace $workspace)
     {
-        $workspace->authorizeDirectoryRead('products');
+        $query = $this->query($workspace, 'products');
         $data = $request->validate(['q' => 'required|string|min:1|max:120']);
         $term = $this->escapeLike($data['q']).'%';
-        $products = $workspace->records('products')
+        $products = $query
             ->where('active', true)
             ->where(function ($query) use ($term, $data): void {
                 $query->whereRaw('lower(name) LIKE lower(?)', [$term])
@@ -87,12 +87,6 @@ class DirectoryController
             ->orderBy('name')
             ->limit(50)
             ->get();
-
-        if (in_array($workspace->user->role, ['cashier', 'teller'], true)) {
-            foreach ($products as $product) {
-                unset($product->cost_minor);
-            }
-        }
 
         return response()->json($products->map(fn ($product) => $this->productResponse($product)));
     }
@@ -202,7 +196,7 @@ class DirectoryController
         $required = $id === null ? 'required' : 'sometimes|required';
         $unique = fn (string $column) => $this->unique($workspace, 'products', $column, $id);
 
-        return validator($input, [
+        $data = validator($input, [
             'name' => "$required|string|max:160",
             'sku' => [$required, 'string', 'max:80', $unique('sku')],
             'barcode' => ['nullable', 'string', 'max:120', $unique('barcode')],
@@ -220,6 +214,11 @@ class DirectoryController
             'price_minor' => "$required|integer|between:0,1000000000",
             'cost_minor' => "$required|integer|between:0,1000000000",
         ])->validate();
+        if (isset($data['variants'])) {
+            $data['variants'] = json_encode($data['variants'], JSON_THROW_ON_ERROR);
+        }
+
+        return $data;
     }
 
     private function query(Workspace $workspace, string $resource)

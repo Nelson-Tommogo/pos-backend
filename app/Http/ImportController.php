@@ -13,7 +13,10 @@ use ZipArchive;
 class ImportController
 {
     public const COLUMNS = [
-        'products' => ['name', 'sku', 'barcode', 'category', 'variant', 'price_minor', 'cost_minor'],
+        'products' => [
+            'name', 'sku', 'barcode', 'category', 'variant', 'variants', 'unit',
+            'tax_bps', 'tax_inclusive', 'price_minor', 'cost_minor', 'active', 'low_stock_threshold',
+        ],
         'customers' => ['name', 'email', 'phone', 'address', 'credit_limit_minor'],
         'suppliers' => ['name', 'email', 'phone', 'address'],
         'users' => ['name', 'email', 'password', 'role', 'branch_id'],
@@ -62,6 +65,18 @@ class ImportController
                         continue;
                     }
                     if ($resource === 'products') {
+                        foreach (['variants', 'unit', 'tax_bps', 'tax_inclusive', 'active', 'low_stock_threshold'] as $optionalField) {
+                            if (($data[$optionalField] ?? null) === null) {
+                                unset($data[$optionalField]);
+                            }
+                        }
+                        if (isset($data['variants'])) {
+                            try {
+                                $data['variants'] = json_decode($data['variants'], true, flags: JSON_THROW_ON_ERROR);
+                            } catch (\JsonException) {
+                                $this->invalid('The variants column must contain a valid JSON array.');
+                            }
+                        }
                         $data = $directory->productData($workspace, $data);
                     } else {
                         if ($resource === 'customers' && ($data['credit_limit_minor'] ?? null) === null) {
@@ -137,7 +152,7 @@ class ImportController
             foreach ($this->xml($zip, $target)->sheetData->row as $line) {
                 $row = [];
                 foreach ($line->c as $cell) {
-                    if (! preg_match('/^([A-G])[0-9]+$/D', (string) $cell['r'], $match)) {
+                    if (! preg_match('/^([A-M])[0-9]+$/D', (string) $cell['r'], $match)) {
                         if (isset($cell->v) || isset($cell->is) || isset($cell->f)) {
                             $this->invalid('The worksheet has extra columns.');
                         }
@@ -219,7 +234,10 @@ class ImportController
 
     private function authorize(Workspace $workspace, string $resource): void
     {
-        $workspace->authorize(in_array($resource, ['users', 'customers'], true) ? ['administrator'] : Workspace::STOCK);
+        $roles = in_array($resource, ['users', 'customers', 'products'], true)
+            ? ['administrator']
+            : Workspace::STOCK;
+        $workspace->authorize($roles);
     }
 
     private function invalid(string $message): never

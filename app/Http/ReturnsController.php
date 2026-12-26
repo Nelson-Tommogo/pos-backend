@@ -328,8 +328,51 @@ class ReturnsController
             'reference' => 'nullable|string|max:160',
             'note' => 'nullable|string|max:255',
         ]);
+
         return DB::transaction(function () use ($request, $workspace, $inventory, $payments, $sale, $data) {
             $original = $workspace->operations('sales')->where('id', $sale)->lockForUpdate()->firstOrFail();
+            $existing = $workspace->records('sale_returns')->where('idempotency_key', $data['idempotency_key'])->first();
+            if ($existing !== null) {
+                $existingItems = DB::table('sale_return_items')->where('shop_id', $workspace->shop)
+                    ->where('return_id', $existing->id)->orderBy('product_id')
+                    ->get(['product_id', 'quantity'])->map(fn (object $item) => [
+                        'product_id' => (int) $item->product_id,
+                        'quantity' => (int) $item->quantity,
+                    ])->all();
+                $existingHash = hash('sha256', json_encode([
+                    (int) $sale,
+                    (int) $data['shift_id'],
+                    $data['refund_method'],
+                    (int) ($existing->payment_id ?? 0),
+                    $data['reference'] ?? null,
+                    true,
+                    $data['note'] ?? null,
+                    $existingItems,
+                ], JSON_THROW_ON_ERROR));
+                abort_unless(
+                    (int) $existing->user_id === (int) $workspace->user->id
+                        && $existing->refund_method === $data['refund_method']
+                        && hash_equals($existing->request_hash, $existingHash),
+                    409,
+                    'The refund key is already in use.',
+                );
+                if ($existing->payment_id !== null) {
+                    $paymentRefundRequest = Request::create('/api/v1/sales/'.$sale.'/payments/'.$existing->payment_id.'/refund', 'POST', [
+                        'idempotency_key' => $data['idempotency_key'],
+                        'return_id' => $existing->id,
+                    ]);
+                    $paymentRefundRequest->setUserResolver(fn () => $workspace->user);
+                    $payments->refundForSale(
+                        $paymentRefundRequest,
+                        new Workspace($paymentRefundRequest),
+                        $sale,
+                        (int) $existing->payment_id,
+                    );
+                }
+                $request->attributes->set('audit_replay', true);
+
+                return response()->json($this->details($workspace, $existing));
+            }
             $returned = DB::table('sale_return_items')->where('shop_id', $workspace->shop)->where('sale_id', $sale)
                 ->select('product_id')->selectRaw('sum(quantity)::integer AS quantity')->groupBy('product_id')
                 ->get()->keyBy('product_id');

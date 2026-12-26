@@ -9,6 +9,29 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: pos_backend_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pos_backend_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: pos_backend_test
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      POS_TEST_DATABASE: pos_backend_test
 
     steps:
       - name: Checkout code
@@ -26,10 +49,10 @@ jobs:
         run: composer validate --no-check-publish
 
       - name: Install dependencies
-        run: composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist
+        run: composer install --optimize-autoloader --no-interaction --prefer-dist
 
-      - name: Run tests (if any)
-        run: php artisan test --parallel || true
+      - name: Run tests
+        run: php artisan test
 
       - name: Generate .env
         run: |
