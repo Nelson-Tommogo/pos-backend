@@ -184,6 +184,8 @@ class PaymentsController
                 ->where('id', $data['return_id'])->where('payment_id', $paymentId)->firstOrFail();
             abort_unless($payment->status === 'confirmed', 409, 'Only confirmed payments can be refunded.');
             abort_unless((int) $return->total_minor > 0, 409, 'The return has no refundable amount.');
+            $refundAmount = (int) $return->total_minor;
+            abort_unless($refundAmount <= (int) $payment->amount_minor - (int) $payment->refunded_minor, 409, 'The refund exceeds the remaining payment amount.');
 
             DB::table('sale_payment_refund_requests')->insert([
                 'shop_id' => $workspace->shop,
@@ -193,6 +195,11 @@ class PaymentsController
                 'user_id' => $workspace->user->id,
                 'idempotency_key' => $data['idempotency_key'],
                 'request_hash' => $hash,
+            ]);
+            $refunded = (int) $payment->refunded_minor + $refundAmount;
+            $workspace->operations('payments')->where('id', $paymentId)->update([
+                'refunded_minor' => $refunded,
+                'status' => $refunded === (int) $payment->amount_minor ? 'refunded' : 'confirmed',
             ]);
             $request->attributes->set('audit_subject_id', $paymentId);
             $request->attributes->set('audit_branch_id', (int) $payment->branch_id);
