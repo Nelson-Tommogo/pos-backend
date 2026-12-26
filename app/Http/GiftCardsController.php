@@ -11,7 +11,7 @@ class GiftCardsController
 {
     public function index(Workspace $workspace)
     {
-        $workspace->authorizeRead(Workspace::FINANCE);
+        $workspace->authorizePermission('payments.read');
 
         return $workspace->records('gift_cards')
             ->select('id', 'shop_id', 'last_four', 'balance_minor', 'created_by', 'created_at')
@@ -21,7 +21,7 @@ class GiftCardsController
 
     public function create(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(Workspace::MANAGERS);
+        $workspace->authorizePermission('gift_cards.manage');
         $data = $request->validate([
             'idempotency_key' => 'required|uuid',
             'amount_minor' => 'required|integer|between:1,100000000000',

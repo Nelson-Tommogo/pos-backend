@@ -50,20 +50,15 @@ class Workspace
 
     public function authorizeDirectoryRead(string $resource): void
     {
-        $roles = match ($resource) {
-            'branches' => self::ROLES,
-            'products' => array_unique([...self::SALES, ...self::STOCK]),
-            'customers' => array_unique([...self::SALES, ...self::FINANCE]),
-            'suppliers' => self::STOCK,
-            'expenses' => self::FINANCE,
+        $permissions = match ($resource) {
+            'branches' => ['registers.read'],
+            'products' => ['products.read'],
+            'customers' => ['customers.read'],
+            'suppliers' => ['suppliers.read'],
+            'expenses' => ['expenses.read'],
             default => [],
         };
-        if ($resource === 'branches') {
-            $this->authorizePermission('registers.read');
-
-            return;
-        }
-        $this->authorizeRead($roles);
+        $this->authorizeAnyPermission($permissions);
     }
 
     public function authorize(array $roles): void
@@ -81,11 +76,23 @@ class Workspace
         abort_unless($this->hasPermission($permission), 403);
     }
 
+    public function authorizeAnyPermission(array $permissions): void
+    {
+        abort_unless($this->hasAnyPermission($permissions), 403);
+    }
+
     public function hasPermission(string $permission): bool
     {
+        return $this->hasAnyPermission([$permission]);
+    }
+
+    public function hasAnyPermission(array $permissions): bool
+    {
+        $userPermissions = RoleCatalog::forUser($this->user);
+
         return $this->user->role === 'platform_admin'
-            || in_array('shop.admin', RoleCatalog::forUser($this->user), true)
-            || in_array($permission, RoleCatalog::forUser($this->user), true);
+            || in_array('shop.admin', $userPermissions, true)
+            || array_intersect($permissions, $userPermissions) !== [];
     }
 
     public function hasAnyRole(array $roles): bool

@@ -11,7 +11,7 @@ class InventoryController
 {
     public function index(Request $request, Workspace $workspace)
     {
-        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::STOCK]));
+        $workspace->authorizePermission('inventory.read');
         $data = $request->validate([
             'branch_id' => 'sometimes|integer',
             'product_id' => 'sometimes|integer',
@@ -39,7 +39,7 @@ class InventoryController
 
     public function configure(Request $request, Workspace $workspace, int $branch, int $product)
     {
-        $workspace->authorize(Workspace::STOCK);
+        $workspace->authorizePermission('inventory.manage');
         $workspace->branch($branch);
         $productRecord = $workspace->records('products')->where('id', $product)->firstOrFail();
         $data = $request->validate(['reorder_level' => 'required|numeric|between:0,1000000']);
@@ -62,7 +62,7 @@ class InventoryController
 
     public function show(Workspace $workspace, int $branch, int $product)
     {
-        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::STOCK]));
+        $workspace->authorizePermission('inventory.read');
         $workspace->branch($branch);
 
         $inventory = DB::table('inventory')->where($this->key($workspace, $branch, $product))
@@ -74,14 +74,14 @@ class InventoryController
 
     public function movements(Workspace $workspace)
     {
-        $workspace->authorizeRead(Workspace::STOCK);
+        $workspace->authorizePermission('inventory.manage');
 
         return $workspace->operations('stock_movements')->orderByDesc('id')->paginate(50);
     }
 
     public function adjust(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(Workspace::STOCK);
+        $workspace->authorizePermission('inventory.manage');
         $data = $request->validate([
             'branch_id' => 'required|integer',
             'product_id' => ['required', 'integer', $workspace->exists('products')],
@@ -106,7 +106,7 @@ class InventoryController
 
     public function transfer(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(['administrator']);
+        $workspace->authorizePermission('shop.admin');
         $data = $request->validate([
             'from_branch_id' => 'required|integer',
             'to_branch_id' => 'required|integer|different:from_branch_id',

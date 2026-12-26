@@ -9,7 +9,7 @@ class SalePaymentIntentsController
 {
     public function create(Request $request, Workspace $workspace, SalePaymentIntents $payments)
     {
-        $workspace->authorize(Workspace::SALES);
+        $workspace->authorizePermission('payments.process');
         $data = $request->validate([
             'idempotency_key' => 'required|uuid',
             'branch_id' => 'required|integer',
@@ -41,7 +41,7 @@ class SalePaymentIntentsController
             'loyalty_points_redeemed' => 'prohibited',
         ]);
         if (($data['discount_minor'] ?? 0) > 0) {
-            $workspace->authorize(Workspace::MANAGERS);
+            $workspace->authorizePermission('sales.discount.approve');
         }
         $phone = str_starts_with($data['phone'], '0')
             ? '254'.substr($data['phone'], 1)
@@ -54,7 +54,7 @@ class SalePaymentIntentsController
 
     public function show(Workspace $workspace, int $attempt)
     {
-        $workspace->authorizeRead(Workspace::SALES);
+        $workspace->authorizePermission('payments.process');
         $intent = $workspace->operations('payment_intents')->where('id', $attempt)->firstOrFail();
         abort_unless(
             (int) $intent->user_id === (int) $workspace->user->id
@@ -68,7 +68,7 @@ class SalePaymentIntentsController
 
     public function reconcile(Workspace $workspace, SalePaymentIntents $payments, int $attempt)
     {
-        $workspace->authorize(Workspace::SALES);
+        $workspace->authorizePermission('payments.process');
         abort_if($workspace->isPlatformAdmin(), 403);
         $intent = $workspace->operations('payment_intents')->where('id', $attempt)->firstOrFail();
         abort_unless(

@@ -10,7 +10,7 @@ class ReturnsController
 {
     public function index(Workspace $workspace, int $sale)
     {
-        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
+        $workspace->authorizeAnyPermission(['sales.read', 'payments.read']);
         $workspace->operations('sales')->where('id', $sale)->firstOrFail();
 
         return $workspace->operations('sale_returns')->where('sale_id', $sale)->orderByDesc('id')->paginate(50)
@@ -19,9 +19,9 @@ class ReturnsController
 
     public function create(Request $request, Workspace $workspace, InventoryController $inventory, int $sale)
     {
-        $workspace->authorize(Workspace::SALES);
+        $workspace->authorizePermission('refunds.request');
         if ($workspace->capabilities()->refund_requires_manager) {
-            $workspace->authorize(Workspace::MANAGERS);
+            $workspace->authorizePermission('refunds.approve');
         }
         $data = $request->validate([
             'idempotency_key' => 'required|uuid',
@@ -341,7 +341,7 @@ class ReturnsController
         int $sale,
     )
     {
-        $workspace->authorize(Workspace::MANAGERS);
+        $workspace->authorizePermission('refunds.approve');
         $data = $request->validate([
             'idempotency_key' => 'required|uuid',
             'shift_id' => ['required', 'integer', $workspace->exists('register_shifts')],

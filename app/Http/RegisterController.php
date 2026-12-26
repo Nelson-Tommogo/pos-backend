@@ -10,7 +10,7 @@ class RegisterController
 {
     public function index(Workspace $workspace)
     {
-        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
+        $workspace->authorizeAnyPermission(['registers.read', 'shifts.read']);
 
         $registers = $workspace->operations('registers');
         if (! $workspace->hasPermission('registers.manage')) {
@@ -39,7 +39,7 @@ class RegisterController
         ]);
         $branch = $workspace->branch($data['branch_id']);
         $assignedUser = $workspace->records('users')->where('id', $data['assigned_user_id'])->firstOrFail();
-        if ((int) $assignedUser->branch_id !== $branch || ! $workspace->userHasAnyRole($assignedUser, Workspace::SALES)) {
+        if ((int) $assignedUser->branch_id !== $branch || ! in_array('sales.create', RoleCatalog::forUser($assignedUser), true)) {
             throw ValidationException::withMessages([
                 'assigned_user_id' => 'Assign a sales-role user from the register branch.',
             ]);
@@ -69,7 +69,7 @@ class RegisterController
             $current = (clone $query)->lockForUpdate()->firstOrFail();
             if (isset($data['assigned_user_id'])) {
                 $assignedUser = $workspace->records('users')->where('id', $data['assigned_user_id'])->firstOrFail();
-                if ((int) $assignedUser->branch_id !== (int) $current->branch_id || ! $workspace->userHasAnyRole($assignedUser, Workspace::SALES)) {
+                if ((int) $assignedUser->branch_id !== (int) $current->branch_id || ! in_array('sales.create', RoleCatalog::forUser($assignedUser), true)) {
                     throw ValidationException::withMessages([
                         'assigned_user_id' => 'Assign a sales-role user from the register branch.',
                     ]);
@@ -150,7 +150,7 @@ class RegisterController
 
     public function current(Workspace $workspace)
     {
-        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
+        $workspace->authorizePermission('shifts.read');
         $record = $workspace->records('register_shifts')->where('user_id', $workspace->user->id)
             ->whereNull('closed_at')->first();
 
@@ -159,7 +159,7 @@ class RegisterController
 
     public function report(Workspace $workspace, int $shift)
     {
-        $workspace->authorizeRead(Workspace::MANAGERS);
+        $workspace->authorizePermission('reports.read');
         $record = $workspace->operations('register_shifts')->where('id', $shift)->firstOrFail();
         $sales = $workspace->operations('sales')->where('shift_id', $shift);
         $payments = $workspace->operations('payments')->where('shift_id', $shift)->where('status', 'confirmed');

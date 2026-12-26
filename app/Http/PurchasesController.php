@@ -9,7 +9,7 @@ class PurchasesController
 {
     public function index(Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorizeRead(array_unique([...Workspace::STOCK, ...Workspace::FINANCE]));
+        $workspace->authorizeAnyPermission(['purchases.read', 'purchases.manage', 'payments.read']);
         $query = $workspace->operations('purchases');
         if ($id !== null) {
             return response()->json($this->purchase($query->where('id', $id)->firstOrFail()));
@@ -20,7 +20,7 @@ class PurchasesController
 
     public function save(Request $request, Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorize(Workspace::STOCK);
+        $workspace->authorizePermission('purchases.manage');
         $required = $id === null ? 'required' : 'sometimes|required';
         $data = $request->validate([
             'branch_id' => "$required|integer",
@@ -78,7 +78,7 @@ class PurchasesController
 
     public function receive(Request $request, Workspace $workspace, InventoryController $inventory, int $id)
     {
-        $workspace->authorize(Workspace::STOCK);
+        $workspace->authorizePermission('purchases.manage');
 
         return DB::transaction(function () use ($request, $workspace, $inventory, $id) {
             $query = $workspace->operations('purchases')->where('id', $id);

@@ -13,12 +13,12 @@ use RuntimeException;
 
 class DirectoryController
 {
-    private const WRITE_ROLES = [
-        'branches' => ['administrator'],
-        'products' => ['administrator'],
-        'suppliers' => Workspace::STOCK,
-        'customers' => Workspace::SALES,
-        'expenses' => Workspace::FINANCE,
+    private const WRITE_PERMISSIONS = [
+        'branches' => 'shop.admin',
+        'products' => 'products.manage',
+        'suppliers' => 'suppliers.manage',
+        'customers' => 'customers.manage',
+        'expenses' => 'expenses.manage',
     ];
 
     public function index(Request $request, Workspace $workspace, string $resource, ?int $id = null): \Illuminate\Pagination\LengthAwarePaginator|\Illuminate\Http\JsonResponse
@@ -154,7 +154,7 @@ class DirectoryController
         if ($resource === 'products') {
             $workspace->authorizePermission('products.manage');
         } else {
-            $workspace->authorize(self::WRITE_ROLES[$resource]);
+            $workspace->authorizePermission(self::WRITE_PERMISSIONS[$resource]);
         }
         $query = $this->query($workspace, $resource);
         $current = $id === null ? null : (clone $query)->where('id', $id)->firstOrFail();
@@ -175,7 +175,7 @@ class DirectoryController
                 }
             }
             if ($resource === 'customers' && isset($data['credit_limit_minor'])) {
-                $workspace->authorize(['administrator']);
+                $workspace->authorizePermission('shop.admin');
                 if ($id !== null && (clone $query)->where('id', $id)->lockForUpdate()->firstOrFail()->balance_minor > $data['credit_limit_minor']) {
                     throw ValidationException::withMessages(['credit_limit_minor' => 'The limit is below the outstanding balance.']);
                 }

@@ -105,7 +105,7 @@ class ReportsController
         $range = [$start->utc(), $end->utc()];
 
         if (! $isPlatformAdmin) {
-            $workspace->authorizeRead(Workspace::FINANCE);
+            $workspace->authorizePermission('reports.read');
 
             return $this->shopReport($workspace, $data, $zone, $from, $to, $range);
         }

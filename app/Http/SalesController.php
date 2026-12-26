@@ -16,7 +16,7 @@ class SalesController
 
     public function index(Request $request, Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
+        $workspace->authorizeAnyPermission(['sales.read', 'payments.read']);
         $query = $workspace->operations('sales');
         if (! $workspace->hasPermission('sales.read.all')) {
             $query->where('user_id', $workspace->user->id);
@@ -81,7 +81,7 @@ class SalesController
 
     public function createCart(Request $request, Workspace $workspace)
     {
-        $workspace->authorize(Workspace::SALES);
+        $workspace->authorizePermission('sales.create');
         $data = $request->validate([
             'client_uuid' => 'required|uuid',
             'branch_id' => 'required|integer',
@@ -150,7 +150,7 @@ class SalesController
 
     public function updateCart(Request $request, Workspace $workspace, int $sale)
     {
-        $workspace->authorize(Workspace::SALES);
+        $workspace->authorizePermission('sales.cart.manage');
         $data = $request->validate([
             'items' => 'required|array|list|max:100',
             'items.*' => 'required|array:product_id,quantity,weight,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
@@ -191,7 +191,7 @@ class SalesController
 
     public function discountCart(Request $request, Workspace $workspace, int $sale)
     {
-        $workspace->authorize(Workspace::MANAGERS);
+        $workspace->authorizePermission('sales.discount.approve');
         $data = $request->validate(['discount_minor' => 'required|integer|between:0,100000000000']);
 
         return DB::transaction(function () use ($request, $workspace, $sale, $data) {
@@ -216,7 +216,7 @@ class SalesController
 
     public function overrideCartPrice(Request $request, Workspace $workspace, int $sale)
     {
-        $workspace->authorize(Workspace::MANAGERS);
+        $workspace->authorizePermission('sales.price_override.approve');
         $data = $request->validate([
             'product_id' => 'required|integer',
             'price_minor' => 'required|integer|between:0,1000000000',
@@ -256,7 +256,7 @@ class SalesController
         PaymentsController $payments,
         int $sale,
     ) {
-        $workspace->authorize(Workspace::SALES);
+        $workspace->authorizePermission('sales.create');
         $completion = $request->validate([
             'idempotency_key' => 'required|uuid',
             'shift_id' => ['sometimes', 'required', 'integer', $workspace->exists('register_shifts')],
@@ -333,7 +333,7 @@ class SalesController
 
     public function sync(Request $request, Workspace $workspace, InventoryController $inventory, PaymentsController $payments)
     {
-        $workspace->authorize(Workspace::SALES);
+        $workspace->authorizePermission('sales.create');
         $data = $request->validate([
             'sales' => 'required|array|list|min:1|max:50',
             'sales.*' => 'required|array',
@@ -444,7 +444,7 @@ class SalesController
 
     public function syncStatus(Workspace $workspace, string $clientUuid)
     {
-        $workspace->authorize(Workspace::SALES);
+        $workspace->authorizePermission('sales.sync');
         $record = $workspace->records('offline_sale_syncs')->where('client_uuid', $clientUuid)->firstOrFail();
         $workspace->branch((int) $record->branch_id);
         abort_unless(
@@ -468,7 +468,7 @@ class SalesController
         array $approvedPrices = [],
     )
     {
-        $workspace->authorize(Workspace::SALES);
+        $workspace->authorizePermission('sales.create');
         $data = $request->validate([
             'idempotency_key' => 'required|uuid',
             'branch_id' => 'required|integer',
@@ -514,7 +514,7 @@ class SalesController
         }
         $branch = $workspace->branch($data['branch_id']);
         if (($data['discount_minor'] ?? 0) > 0) {
-            $workspace->authorize(Workspace::MANAGERS);
+            $workspace->authorizePermission('sales.discount.approve');
         }
         $data['items'] = $this->normalizeItems($data['items']);
         $this->validateSaleItemCapabilities($workspace, $data['items']);
@@ -906,7 +906,7 @@ class SalesController
 
     public function receiptEndpoint(Request $request, Workspace $workspace, int $sale)
     {
-        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::FINANCE]));
+        $workspace->authorizeAnyPermission(['sales.read', 'payments.read']);
         $data = $request->validate(['reprint' => 'sometimes|boolean']);
         $record = $workspace->operations('sales')->where('id', $sale)->firstOrFail();
         abort_unless(

@@ -238,6 +238,7 @@ class ImportController
             'users' => 'users.manage',
             'products' => 'products.manage',
             'customers' => 'customers.manage',
+            'suppliers' => 'suppliers.manage',
             default => null,
         };
         if ($permission !== null) {
@@ -245,7 +246,7 @@ class ImportController
 
             return;
         }
-        $workspace->authorize(Workspace::STOCK);
+        $workspace->authorizePermission('inventory.manage');
     }
 
     private function invalid(string $message): never

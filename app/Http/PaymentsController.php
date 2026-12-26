@@ -11,7 +11,7 @@ class PaymentsController
 {
     public function index(Workspace $workspace, ?int $id = null)
     {
-        $workspace->authorizeRead(Workspace::FINANCE);
+        $workspace->authorizePermission('payments.read');
         $query = $workspace->operations('payments');
 
         return $id === null ? $query->orderByDesc('id')->paginate(50) : response()->json($query->where('id', $id)->firstOrFail());
@@ -19,7 +19,7 @@ class PaymentsController
 
     public function createForSale(Request $request, Workspace $workspace, int $sale)
     {
-        $workspace->authorize(Workspace::SALES);
+        $workspace->authorizePermission('payments.process');
         $data = $request->validate([
             'idempotency_key' => 'required|uuid',
             'method' => ['required', Rule::in(['cash', 'card', 'bank_transfer'])],
@@ -138,7 +138,7 @@ class PaymentsController
 
     public function confirmForSale(Request $request, Workspace $workspace, int $sale, int $paymentId)
     {
-        $workspace->authorize(Workspace::SALES);
+        $workspace->authorizePermission('payments.process');
         $data = $request->validate(['idempotency_key' => 'required|uuid']);
         $hash = hash('sha256', json_encode([$sale, $paymentId], JSON_THROW_ON_ERROR));
 
@@ -182,7 +182,7 @@ class PaymentsController
 
     public function failForSale(Request $request, Workspace $workspace, int $sale, int $paymentId)
     {
-        $workspace->authorize(Workspace::SALES);
+        $workspace->authorizePermission('payments.process');
         $data = $request->validate(['idempotency_key' => 'required|uuid']);
         $hash = hash('sha256', json_encode([$sale, $paymentId, 'failed'], JSON_THROW_ON_ERROR));
 
@@ -216,7 +216,7 @@ class PaymentsController
 
     public function refundForSale(Request $request, Workspace $workspace, int $sale, int $paymentId)
     {
-        $workspace->authorize(Workspace::MANAGERS);
+        $workspace->authorizePermission('refunds.approve');
         $data = $request->validate([
             'idempotency_key' => 'required|uuid',
             'return_id' => ['required', 'integer', $workspace->exists('sale_returns')],
@@ -272,14 +272,14 @@ class PaymentsController
 
     public function creditCustomers(Workspace $workspace)
     {
-        $workspace->authorizeRead(['administrator']);
+        $workspace->authorizePermission('shop.admin');
 
         return $workspace->records('customers')->where('credit_limit_minor', '>', 0)->orderBy('id')->paginate(50);
     }
 
     public function save(Request $request, Workspace $workspace, ?int $customer = null)
     {
-        $workspace->authorize($customer === null ? Workspace::FINANCE : ['administrator']);
+        $workspace->authorizePermission($customer === null ? 'payments.process' : 'shop.admin');
         $data = $request->validate([
             'branch_id' => 'required|integer',
             'shift_id' => ['sometimes', 'required', 'integer', $workspace->exists('register_shifts')],

@@ -10,7 +10,7 @@ class TaxCategoriesController
 {
     public function index(Workspace $workspace)
     {
-        $workspace->authorizeRead(array_unique([...Workspace::SALES, ...Workspace::STOCK]));
+        $workspace->authorizePermission('products.read');
 
         return $workspace->records('tax_categories')
             ->orderBy('name')

@@ -24,10 +24,13 @@ final class RoleCatalog
         'products.cost.read',
         'products.manage',
         'tax_categories.manage',
+        'gift_cards.manage',
         'inventory.read',
         'inventory.manage',
+        'purchases.read',
         'purchases.manage',
         'suppliers.read',
+        'suppliers.manage',
         'customers.read',
         'customers.manage',
         'expenses.read',
@@ -50,7 +53,8 @@ final class RoleCatalog
     private const CASHIER = [
         'sales.read', 'sales.create', 'sales.cart.manage', 'sales.sync', 'payments.process',
         'refunds.request', 'receipts.read', 'products.read', 'customers.read',
-        'shifts.read', 'shifts.manage', 'cash_movements.manage', 'registers.read',
+        'customers.manage', 'inventory.read', 'shifts.read', 'shifts.manage',
+        'cash_movements.manage', 'registers.read',
     ];
 
     private const MANAGER = [
@@ -58,7 +62,8 @@ final class RoleCatalog
         'sales.read.all',
         'sales.discount.approve', 'sales.price_override.approve', 'refunds.approve',
         'payments.read', 'products.cost.read', 'inventory.read', 'inventory.manage',
-        'purchases.manage', 'suppliers.read', 'expenses.read', 'expenses.manage',
+        'gift_cards.manage', 'purchases.read', 'purchases.manage', 'suppliers.read',
+        'suppliers.manage', 'expenses.read', 'expenses.manage',
         'reports.read', 'registers.manage',
         'users.read', 'settings.read',
     ];
@@ -97,7 +102,7 @@ final class RoleCatalog
                 'permissions' => [
                     'sales.read', 'sales.read.all', 'payments.read', 'products.read', 'products.cost.read',
                     'customers.read', 'expenses.read', 'reports.read', 'shifts.read',
-                    'suppliers.read',
+                    'registers.read', 'purchases.read', 'suppliers.read', 'suppliers.manage',
                 ],
             ],
             'stock_clerk' => [
@@ -146,28 +151,8 @@ final class RoleCatalog
         if ($user->role === 'platform_admin') {
             return in_array('platform_admin', $roles, true);
         }
-        if (in_array($user->role, $roles, true)) {
-            return true;
-        }
 
-        $permissions = self::forUser($user);
-        if (in_array('shop.admin', $permissions, true)) {
-            return in_array('administrator', $roles, true)
-                || count(array_diff($roles, ['administrator'])) > 0;
-        }
-        $required = [];
-        foreach ($roles as $role) {
-            if ($role === 'administrator') {
-                if (count($roles) === 1) {
-                    $required[] = 'shop.admin';
-                }
-
-                continue;
-            }
-            $required = [...$required, ...(self::systemRoles()[$role]['permissions'] ?? [])];
-        }
-
-        return array_intersect($permissions, array_unique($required)) !== [];
+        return in_array($user->role, $roles, true);
     }
 
     public static function isBusinessWide(int $shopId, string $roleKey): bool
