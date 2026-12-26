@@ -166,6 +166,7 @@ Validation error example (`422`):
   "data": null,
   "meta": null,
   "errors": {
+    "status": 422,
     "code": "validation_error",
     "message": "The given data was invalid.",
     "details": { "email": ["The email field is required."] }
@@ -182,7 +183,7 @@ Validation error example (`422`):
 | `POST` | `/auth/forgot-password` | Public | `{ "email": "..." }`; returns a generic `202` response. |
 | `POST` | `/auth/reset-password` | Public | `{ "email": "...", "token": "...", "password": "...", "password_confirmation": "..." }` |
 | `GET` | `/me` | Authenticated | Returns the signed-in user and role/shop/branch scope. |
-| `POST` | `/auth/logout` | Authenticated | Revokes the current token; returns `204`. |
+| `POST` | `/auth/logout` | Authenticated | Revokes the current token; returns `200` with `data: null`. |
 
 Login returns `{ "user": { ... }, "token": "..." }`. Tokens expire after 12 hours. Passwords must be at least 12 characters. Reset links are sent to the configured frontend URL; with the local `MAIL_MAILER=log` setup, check `storage/logs/laravel.log` for the link.
 
