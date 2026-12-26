@@ -24,6 +24,7 @@ class ReturnsController
             'idempotency_key' => 'required|uuid',
             'shift_id' => ['required', 'integer', $workspace->exists('register_shifts')],
             'refund_method' => 'required|in:cash,mpesa,card,bank_transfer,credit,gift_card',
+            'payment_id' => ['sometimes', 'required', 'integer', $workspace->exists('payments')],
             'reference' => 'nullable|string|max:160',
             'restock' => 'sometimes|boolean',
             'note' => 'nullable|string|max:255',
@@ -138,6 +139,22 @@ class ReturnsController
                 );
             $this->allocateTax($lines, $tax, $saleRecord->tax_bps);
             $total = $requestedSubtotal + $tax;
+            $paymentId = null;
+            if (isset($data['payment_id'])) {
+                $payment = $workspace->operations('payments')->where('sale_id', $saleRecord->id)
+                    ->where('id', $data['payment_id'])->lockForUpdate()->firstOrFail();
+                if ($payment->method !== $data['refund_method'] || $payment->method === 'credit') {
+                    throw ValidationException::withMessages(['payment_id' => 'Choose a confirmed payment using the selected refund method.']);
+                }
+                if ($payment->status !== 'confirmed') {
+                    throw ValidationException::withMessages(['payment_id' => 'Only confirmed payments can be refunded.']);
+                }
+                $reservedRefunds = (int) $workspace->operations('sale_returns')->where('payment_id', $payment->id)->sum('total_minor');
+                if ($total > (int) $payment->amount_minor - $reservedRefunds) {
+                    throw ValidationException::withMessages(['payment_id' => 'The refund exceeds the remaining amount for this payment.']);
+                }
+                $paymentId = (int) $payment->id;
+            }
             $giftCardId = null;
             $giftCardPayments = $workspace->operations('payments')->where('sale_id', $saleRecord->id)
                 ->where('method', 'gift_card')->get();
@@ -194,6 +211,7 @@ class ReturnsController
                 'tax_minor' => $tax,
                 'total_minor' => $total,
                 'refund_method' => $data['refund_method'],
+                'payment_id' => $paymentId,
                 'gift_card_id' => $giftCardId,
                 'reference' => $data['reference'] ?? null,
                 'restocked' => $data['restock'] ?? false,
@@ -270,6 +288,43 @@ class ReturnsController
                 $workspace->operations('sale_returns')->where('id', $returnId)->firstOrFail(),
             ), 201);
         }, 3);
+    }
+
+    public function fullRefund(Request $request, Workspace $workspace, InventoryController $inventory, int $sale)
+    {
+        $workspace->authorize(Workspace::MANAGERS);
+        $data = $request->validate([
+            'idempotency_key' => 'required|uuid',
+            'shift_id' => ['required', 'integer', $workspace->exists('register_shifts')],
+            'refund_method' => 'required|in:cash,mpesa,card,bank_transfer,credit,gift_card',
+            'payment_id' => ['sometimes', 'required', 'integer', $workspace->exists('payments')],
+            'reference' => 'nullable|string|max:160',
+            'note' => 'nullable|string|max:255',
+        ]);
+        $original = $workspace->operations('sales')->where('id', $sale)->firstOrFail();
+        $returned = DB::table('sale_return_items')->where('shop_id', $workspace->shop)->where('sale_id', $sale)
+            ->select('product_id')->selectRaw('sum(quantity)::integer AS quantity')->groupBy('product_id')
+            ->get()->keyBy('product_id');
+        $items = [];
+        foreach (json_decode($original->items, true, flags: JSON_THROW_ON_ERROR) as $line) {
+            $remaining = (int) $line['quantity'] - (int) ($returned->get($line['product_id'])->quantity ?? 0);
+            if ($remaining > 0) {
+                $items[] = ['product_id' => (int) $line['product_id'], 'quantity' => $remaining];
+            }
+        }
+        if ($items === []) {
+            throw ValidationException::withMessages(['sale' => 'This sale has no remaining items to refund.']);
+        }
+        $payload = $data + ['restock' => true, 'items' => $items];
+        $refundRequest = Request::create('/api/v1/sales/'.$sale.'/returns', 'POST', $payload);
+        $refundRequest->setUserResolver(fn () => $workspace->user);
+        $response = $this->create($refundRequest, new Workspace($refundRequest), $inventory, $sale);
+        $refund = $response->getData(true);
+        $request->attributes->set('audit_subject_id', (int) $refund['id']);
+        $request->attributes->set('audit_branch_id', (int) $original->branch_id);
+        $request->attributes->set('audit_details', ['sale_id' => $sale, 'total_minor' => (int) $refund['total_minor']]);
+
+        return $response;
     }
 
     private function allocateTax(array &$lines, int $tax, int $taxBps): void

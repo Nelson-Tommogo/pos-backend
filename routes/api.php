@@ -103,6 +103,10 @@ Route::prefix('v1')->group(function (): void {
         Route::post('sales/{sale}/complete', [SalesController::class, 'completeCart'])->middleware(AuditMutation::class.':sale.complete,sale');
         Route::post('sync/sales', [SalesController::class, 'sync'])->middleware(AuditMutation::class.':sale.sync,sale');
         Route::get('sales/{sale}/receipt', [SalesController::class, 'receiptEndpoint']);
+        Route::post('sales/{sale}/payments', [PaymentsController::class, 'createForSale'])->middleware(AuditMutation::class.':sale.payment.create,payment');
+        Route::post('sales/{sale}/payments/{paymentId}/confirm', [PaymentsController::class, 'confirmForSale'])->middleware(AuditMutation::class.':sale.payment.confirm,payment');
+        Route::post('sales/{sale}/payments/{paymentId}/refund', [PaymentsController::class, 'refundForSale'])->middleware(AuditMutation::class.':sale.payment.refund,payment');
+        Route::post('sales/{sale}/refund', [ReturnsController::class, 'fullRefund'])->middleware(AuditMutation::class.':sale.refund,sale_return');
         Route::get('sales/{sale}/returns', [ReturnsController::class, 'index']);
         Route::post('sales/{sale}/returns', [ReturnsController::class, 'create'])->middleware(AuditMutation::class.':sale.return,sale_return');
         Route::get('sales/{id?}', [SalesController::class, 'index']);
