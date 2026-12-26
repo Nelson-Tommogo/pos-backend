@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\ApiResponseEnvelope;
 use App\Http\PrivateApiResponse;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -20,6 +21,9 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
+        );
+        $exceptions->respond(
+            fn (\Symfony\Component\HttpFoundation\Response $response, Request $request) => ApiResponseEnvelope::wrap($response, $request),
         );
         $exceptions->render(function (UniqueConstraintViolationException $exception, Request $request) {
             if ($request->is('api/*')) {

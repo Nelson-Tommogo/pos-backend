@@ -121,7 +121,26 @@ abstract class PostgresCase extends TestCase
         $response = $this->request($method, $path, $data, $token, $files);
         $this->assertSame($status, $response->getStatusCode(), substr((string) $response->getContent(), 0, 500));
 
-        return json_decode((string) $response->getContent(), true) ?? [];
+        $payload = json_decode((string) $response->getContent(), true) ?? [];
+        if (! is_array($payload) || ! array_key_exists('data', $payload)
+            || ! array_key_exists('meta', $payload) || ! array_key_exists('errors', $payload)) {
+            return $payload;
+        }
+        if ($payload['errors'] !== null) {
+            return [
+                'message' => $payload['errors']['message'] ?? null,
+                'errors' => $payload['errors']['details'] ?? null,
+            ];
+        }
+
+        if (is_array($payload['meta']['pagination'] ?? null)) {
+            return [
+                'data' => $payload['data'],
+                ...$payload['meta']['pagination'],
+            ];
+        }
+
+        return is_array($payload['data']) ? $payload['data'] : [];
     }
 
     protected function platform(): string

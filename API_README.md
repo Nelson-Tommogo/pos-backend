@@ -2,6 +2,12 @@
 
 Frontend integration guide for the local Laravel API. This documents the registered `/api/v1` routes and the seeded local demo accounts.
 
+> **Response contract:** All JSON API responses use the standard
+> `{ "data": ..., "meta": ..., "errors": ... }` envelope. See
+> [API_FRONTEND_README.md](./API_FRONTEND_README.md) for the consolidated
+> frontend guide and [ROLES_FRONTEND_README.md](./ROLES_FRONTEND_README.md)
+> for role and permission details.
+
 ## Start the API
 
 From the backend project root, make sure PostgreSQL is running and the `.env` database settings point to your local database. Then run:
