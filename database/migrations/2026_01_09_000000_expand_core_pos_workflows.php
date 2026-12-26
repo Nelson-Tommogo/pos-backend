@@ -109,6 +109,24 @@ CREATE TABLE sale_payment_requests (
     FOREIGN KEY (shop_id, user_id) REFERENCES users (shop_id, id)
 );
 
+CREATE TABLE sale_payment_refund_requests (
+    id bigserial PRIMARY KEY,
+    shop_id bigint NOT NULL REFERENCES shops,
+    sale_id bigint NOT NULL,
+    payment_id bigint NOT NULL,
+    return_id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    idempotency_key uuid NOT NULL,
+    request_hash char(64) NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (shop_id, idempotency_key),
+    UNIQUE (shop_id, return_id),
+    FOREIGN KEY (shop_id, sale_id) REFERENCES sales (shop_id, id),
+    FOREIGN KEY (shop_id, payment_id) REFERENCES payments (shop_id, id),
+    FOREIGN KEY (shop_id, return_id) REFERENCES sale_returns (shop_id, id),
+    FOREIGN KEY (shop_id, user_id) REFERENCES users (shop_id, id)
+);
+
 UPDATE sales AS sale
 SET receipt_number = numbered.receipt_number
 FROM (
@@ -128,6 +146,7 @@ SQL);
     {
         DB::unprepared(<<<'SQL'
 DROP TABLE sale_payment_requests;
+DROP TABLE sale_payment_refund_requests;
 ALTER TABLE sale_returns DROP CONSTRAINT sale_returns_payment_fk, DROP COLUMN payment_id;
 ALTER TABLE payments DROP CONSTRAINT payments_shop_id_unique, DROP CONSTRAINT payments_tendered_amount_check,
     DROP COLUMN refunded_minor, DROP COLUMN confirmed_at, DROP COLUMN change_minor, DROP COLUMN amount_tendered_minor,
