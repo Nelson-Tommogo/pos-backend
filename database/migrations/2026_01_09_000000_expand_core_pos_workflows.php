@@ -85,6 +85,8 @@ ALTER TABLE payments ADD COLUMN refunded_minor bigint NOT NULL DEFAULT 0
 ALTER TABLE payments ADD CONSTRAINT payments_tendered_amount_check
     CHECK (amount_tendered_minor IS NULL OR amount_tendered_minor >= amount_minor);
 UPDATE payments SET confirmed_at = created_at WHERE status = 'confirmed';
+ALTER TABLE payments ADD CONSTRAINT payments_confirmation_timestamp_check
+    CHECK (status NOT IN ('confirmed', 'refunded') OR confirmed_at IS NOT NULL);
 ALTER TABLE payments ADD CONSTRAINT payments_shop_id_unique UNIQUE (shop_id, id);
 
 ALTER TABLE sale_returns ADD COLUMN payment_id bigint;
@@ -106,7 +108,8 @@ CREATE TABLE sale_payment_requests (
     UNIQUE (shop_id, confirmation_key),
     FOREIGN KEY (shop_id, sale_id) REFERENCES sales (shop_id, id),
     FOREIGN KEY (shop_id, payment_id) REFERENCES payments (shop_id, id),
-    FOREIGN KEY (shop_id, user_id) REFERENCES users (shop_id, id)
+    FOREIGN KEY (shop_id, user_id) REFERENCES users (shop_id, id),
+    CHECK ((confirmation_key IS NULL) = (confirmation_hash IS NULL))
 );
 
 CREATE TABLE sale_payment_refund_requests (
@@ -163,6 +166,7 @@ FROM (
     FROM sales
 ) AS numbered
 WHERE numbered.id = sale.id;
+ALTER TABLE sales ALTER COLUMN receipt_number SET NOT NULL;
 
 INSERT INTO receipt_counters (shop_id, branch_id, receipt_date, next_number)
 SELECT shop_id, branch_id, (created_at AT TIME ZONE 'Africa/Nairobi')::date, count(*) + 1
@@ -179,6 +183,7 @@ DROP TABLE sale_payment_refund_requests;
 DROP TABLE offline_sale_syncs;
 ALTER TABLE sale_returns DROP CONSTRAINT sale_returns_payment_fk, DROP COLUMN payment_id;
 ALTER TABLE payments DROP CONSTRAINT payments_shop_id_unique, DROP CONSTRAINT payments_tendered_amount_check,
+    DROP CONSTRAINT payments_confirmation_timestamp_check,
     DROP COLUMN refunded_minor, DROP COLUMN confirmed_at, DROP COLUMN change_minor, DROP COLUMN amount_tendered_minor,
     DROP COLUMN status;
 DROP INDEX register_shifts_one_open_per_cashier;

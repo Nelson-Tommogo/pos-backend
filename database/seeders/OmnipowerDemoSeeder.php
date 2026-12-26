@@ -381,6 +381,10 @@ final class OmnipowerDemoSeeder extends Seeder
                     'price_minor' => (int) $product->price_minor,
                     'cost_minor' => (int) $product->cost_minor,
                     'total_minor' => $lineTotal,
+                    'discounted_total_minor' => $lineTotal,
+                    'tax_bps' => $product->tax_bps === null ? (int) $shop->tax_bps : (int) $product->tax_bps,
+                    'tax_inclusive' => (bool) $product->tax_inclusive,
+                    'tax_minor' => 0,
                 ];
             }
             $tax = intdiv($subtotal, 10000) * $shop->tax_bps
@@ -389,9 +393,17 @@ final class OmnipowerDemoSeeder extends Seeder
             $customerId = (int) $customerIds[$saleData['customer']];
             $customer = DB::table('customers')->where('id', $customerId)->first();
             $createdAt = now()->subDays($saleData['days_ago']);
+            $receiptDate = CarbonImmutable::instance($createdAt)->setTimezone($shop->timezone)->toDateString();
+            $receiptKey = ['shop_id' => $shopId, 'branch_id' => $branchId, 'receipt_date' => $receiptDate];
+            DB::table('receipt_counters')->insertOrIgnore($receiptKey + ['next_number' => 1]);
+            $receiptCounter = DB::table('receipt_counters')->where($receiptKey)->lockForUpdate()->firstOrFail();
+            DB::table('receipt_counters')->where($receiptKey)->update(['next_number' => $receiptCounter->next_number + 1]);
+            $receiptNumber = CarbonImmutable::parse($receiptDate)->format('Ymd').'-'
+                .str_pad((string) $receiptCounter->next_number, 6, '0', STR_PAD_LEFT);
             $saleId = DB::table('sales')->insertGetId([
                 'shop_id' => $shopId,
                 'branch_id' => $branchId,
+                'receipt_number' => $receiptNumber,
                 'user_id' => $userId,
                 'customer_id' => $customerId,
                 'customer' => json_encode([
@@ -409,6 +421,7 @@ final class OmnipowerDemoSeeder extends Seeder
                 'total_minor' => $total,
                 'items' => json_encode($items, JSON_THROW_ON_ERROR),
                 'created_at' => $createdAt,
+                'finalized_at' => $createdAt,
             ]);
 
             foreach ($items as $item) {
@@ -443,6 +456,8 @@ final class OmnipowerDemoSeeder extends Seeder
                 'method' => $saleData['method'],
                 'kind' => 'sale',
                 'amount_minor' => $total,
+                'status' => 'confirmed',
+                'confirmed_at' => $createdAt,
                 'created_at' => $createdAt,
             ]);
 

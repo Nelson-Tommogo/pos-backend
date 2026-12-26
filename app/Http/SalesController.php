@@ -173,6 +173,7 @@ class SalesController
 
         return DB::transaction(function () use ($request, $workspace, $sale, $data) {
             $cart = $workspace->records('sale_carts')->where('id', $sale)->lockForUpdate()->firstOrFail();
+            $workspace->branch((int) $cart->branch_id);
             abort_if($cart->state !== 'draft', 409, 'A completed cart cannot be changed.');
             $items = json_decode($cart->items, true, flags: JSON_THROW_ON_ERROR);
             if ($items === [] && $data['discount_minor'] > 0) {
@@ -201,6 +202,7 @@ class SalesController
 
         return DB::transaction(function () use ($request, $workspace, $sale, $data) {
             $cart = $workspace->records('sale_carts')->where('id', $sale)->lockForUpdate()->firstOrFail();
+            $workspace->branch((int) $cart->branch_id);
             abort_if($cart->state !== 'draft', 409, 'A completed cart cannot be changed.');
             $items = collect(json_decode($cart->items, true, flags: JSON_THROW_ON_ERROR));
             abort_unless($items->contains(fn (array $item) => (int) $item['product_id'] === (int) $data['product_id']), 404);
@@ -412,6 +414,7 @@ class SalesController
     {
         $workspace->authorize(Workspace::SALES);
         $record = $workspace->records('offline_sale_syncs')->where('client_uuid', $clientUuid)->firstOrFail();
+        $workspace->branch((int) $record->branch_id);
         abort_unless(
             (int) $record->user_id === (int) $workspace->user->id
                 || in_array($workspace->user->role, Workspace::MANAGERS, true),
@@ -863,6 +866,7 @@ class SalesController
 
     private function authorizeCartMutation(Workspace $workspace, object $cart): void
     {
+        $workspace->branch((int) $cart->branch_id);
         abort_unless(
             (int) $cart->user_id === (int) $workspace->user->id
                 || in_array($workspace->user->role, Workspace::MANAGERS, true),
