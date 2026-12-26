@@ -9,6 +9,7 @@ final class RoleCatalog
 {
     public const PERMISSIONS = [
         'sales.read',
+        'sales.read.all',
         'sales.sync',
         'sales.create',
         'sales.cart.manage',
@@ -54,6 +55,7 @@ final class RoleCatalog
 
     private const MANAGER = [
         ...self::CASHIER,
+        'sales.read.all',
         'sales.discount.approve', 'sales.price_override.approve', 'refunds.approve',
         'payments.read', 'products.cost.read', 'inventory.read', 'inventory.manage',
         'purchases.manage', 'suppliers.read', 'expenses.read', 'expenses.manage',
