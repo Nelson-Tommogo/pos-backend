@@ -61,7 +61,7 @@ final class RoleCatalog
         ...self::CASHIER,
         'sales.read.all',
         'sales.discount.approve', 'sales.price_override.approve', 'refunds.approve',
-        'payments.read', 'products.cost.read', 'inventory.read', 'inventory.manage',
+        'payments.read', 'products.cost.read', 'inventory.manage',
         'gift_cards.manage', 'purchases.read', 'purchases.manage', 'suppliers.read',
         'suppliers.manage', 'expenses.read', 'expenses.manage',
         'reports.read', 'registers.manage',
