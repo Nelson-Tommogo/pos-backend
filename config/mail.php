@@ -14,7 +14,9 @@ return [
     |
     */
 
-    'default' => env('MAIL_MAILER', 'log'),
+    'default' => env('BREVO_SMTP_USERNAME') && env('BREVO_SMTP_KEY')
+        ? 'brevo'
+        : env('MAIL_MAILER', env('APP_ENV') === 'production' ? 'brevo' : 'log'),
 
     /*
     |--------------------------------------------------------------------------

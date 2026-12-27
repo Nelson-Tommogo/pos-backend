@@ -303,8 +303,10 @@ class DirectoryController
                 $stock->where('inventory.branch_id', $workspace->user->branch_id);
                 $availableStock->where('inventory.branch_id', $workspace->user->branch_id);
             }
-            $query->addSelectSub($stock, 'stock_qty');
-            $query->addSelectSub($availableStock, 'available_stock_qty');
+            $query->addSelect([
+                'stock_qty' => $stock,
+                'available_stock_qty' => $availableStock,
+            ]);
         }
 
         return $query;
