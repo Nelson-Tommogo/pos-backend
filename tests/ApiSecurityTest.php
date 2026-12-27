@@ -239,6 +239,8 @@ final class ApiSecurityTest extends PostgresCase
             'https://pos-preview.vercel.app',
             'https://ntglobaltechnologies.com',
             'https://pos.ntglobaltechnologies.com',
+            'http://pos.ntglobaltechnologies.com',
+            'http://pos-preview.vercel.app',
         ] as $origin) {
             $allowedPattern = $this->request('OPTIONS', 'me', headers: [
                 'HTTP_ORIGIN' => $origin, 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
