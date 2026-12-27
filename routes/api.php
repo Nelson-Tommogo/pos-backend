@@ -5,6 +5,7 @@ use App\Http\AuthController;
 use App\Http\AuditController;
 use App\Http\AuditMutation;
 use App\Http\DirectoryController;
+use App\Http\EnsureActiveSession;
 use App\Http\GiftCardsController;
 use App\Http\ImportController;
 use App\Http\InventoryController;
@@ -38,7 +39,7 @@ Route::prefix('v1')->group(function (): void {
         Route::post('auth/reset-password', [AuthController::class, 'reset']);
     });
 
-    Route::middleware(['auth:sanctum', 'throttle:180,1'])->group(function (): void {
+    Route::middleware([EnsureActiveSession::class, 'auth:sanctum', 'throttle:180,1'])->group(function (): void {
         Route::get('audit-events', [AuditController::class, 'index'])->middleware('throttle:30,1,audit:');
         Route::get('me', fn (Request $request) => $request->user());
         Route::post('auth/logout', [AuthController::class, 'logout'])->middleware(AuditMutation::class.':auth.logout');

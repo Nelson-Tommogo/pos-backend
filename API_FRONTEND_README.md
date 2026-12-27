@@ -34,10 +34,12 @@ bodies; when uploading `FormData`, let the browser create the multipart header.
 | `GET` | `/me` | Get the authenticated user and shop/branch/role identifiers. |
 | `POST` | `/auth/logout` | Revoke the current bearer token. |
 
-Tokens expire after 12 hours. Keep the token in the frontend's authenticated
-session state and clear it after logout or a `401`. `/me` does not return the
-effective permission array; do not infer custom-role permissions from a role
-key. See [Roles frontend guide](./ROLES_FRONTEND_README.md).
+Only one bearer session is valid per user: a successful login on another device
+revokes the earlier token. Tokens are revoked after 60 minutes without an
+authenticated request and expire after 12 hours total. Clear the stored token
+after logout or any `401`, then require the user to sign in again. `/me` does not
+return the effective permission array; do not infer custom-role permissions
+from a role key. See [Roles frontend guide](./ROLES_FRONTEND_README.md).
 
 ## 2. One response shape for JSON APIs
 

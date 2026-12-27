@@ -20,6 +20,7 @@ class AuthController
                 throw ValidationException::withMessages(['email' => 'The credentials are invalid.']);
             }
 
+            $user->tokens()->delete();
             $token = $user->createToken('pos')->plainTextToken;
             AuditTrail::record($user, 'auth.login');
 

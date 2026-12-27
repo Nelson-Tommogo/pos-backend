@@ -173,7 +173,7 @@ Validation error example (`422`):
 | `GET` | `/me` | Authenticated | Returns the signed-in user and role/shop/branch scope. |
 | `POST` | `/auth/logout` | Authenticated | Revokes the current token; returns `200` with `data: null`. |
 
-Login returns an envelope whose `data` is `{ "user": { ... }, "token": "..." }`. Tokens expire after 12 hours. Passwords must be at least 12 characters. Reset links are sent to the configured frontend URL; with the local `MAIL_MAILER=log` setup, check `storage/logs/laravel.log` for the link.
+Login returns an envelope whose `data` is `{ "user": { ... }, "token": "..." }`. Each successful login revokes that user's existing bearer token, so only the newest device/session remains logged in. Tokens are revoked after 60 minutes without an authenticated request and also expire after 12 hours. A revoked or expired token returns `401`; the frontend should clear it and require login. Passwords must be at least 12 characters. Reset links are sent to the configured frontend URL; with the local `MAIL_MAILER=log` setup, check `storage/logs/laravel.log` for the link.
 
 ## Shops, settings, and staff
 

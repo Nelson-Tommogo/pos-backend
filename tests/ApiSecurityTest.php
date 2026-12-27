@@ -218,6 +218,39 @@ final class ApiSecurityTest extends PostgresCase
         $this->api(401, 'GET', 'me', token: $newToken);
     }
 
+    public function testNewLoginRevokesThePreviousDeviceSession(): void
+    {
+        [, , $email] = $this->shop($this->platform(), 'single-session');
+        $firstToken = $this->api(200, 'POST', 'auth/login', [
+            'email' => $email, 'password' => self::PASSWORD,
+        ])['token'];
+        $this->api(200, 'GET', 'me', token: $firstToken);
+
+        $secondToken = $this->api(200, 'POST', 'auth/login', [
+            'email' => $email, 'password' => self::PASSWORD,
+        ])['token'];
+
+        $this->api(401, 'GET', 'me', token: $firstToken);
+        $this->assertSame($email, $this->api(200, 'GET', 'me', token: $secondToken)['email']);
+        $this->assertSame(1, DB::table('personal_access_tokens')->where('tokenable_id',
+            User::where('email', $email)->value('id'))->count());
+    }
+
+    public function testInactiveBearerTokenIsDeletedAfterOneHour(): void
+    {
+        [, , $email] = $this->shop($this->platform(), 'idle-session');
+        $token = $this->api(200, 'POST', 'auth/login', [
+            'email' => $email, 'password' => self::PASSWORD,
+        ])['token'];
+        DB::table('personal_access_tokens')
+            ->where('token', hash('sha256', $token))
+            ->update(['last_used_at' => now()->subMinutes(61)]);
+
+        $this->api(401, 'GET', 'me', token: $token);
+        $this->assertSame(0, DB::table('personal_access_tokens')
+            ->where('token', hash('sha256', $token))->count());
+    }
+
     public function testPasswordlessAccountCreationQueuesPasswordSetupEmails(): void
     {
         $platform = $this->platform();
