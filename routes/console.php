@@ -7,13 +7,17 @@ use Illuminate\Support\Facades\Artisan;
 
 Artisan::command('pos:platform-admin {email}', function (): int {
     $email = strtolower($this->argument('email'));
-    $password = $this->secret('Platform administrator password');
-    validator(['email' => $email, 'password' => $password], [
+    validator(['email' => $email], [
         'email' => 'required|email|max:255|unique:users',
-        'password' => ['required', 'string', 'min:12', 'regex:/\\A[^\\x00]{1,72}\\z/'],
     ])->validate();
-    User::create(['name' => 'Platform Administrator', 'email' => $email, 'password' => $password, 'role' => 'platform_admin']);
-    $this->info('Platform administrator created.');
+    $user = User::create([
+        'name' => 'Platform Administrator',
+        'email' => $email,
+        'password' => \Illuminate\Support\Str::random(48),
+        'role' => 'platform_admin',
+    ]);
+    SendPosEmail::account($user);
+    $this->info('Platform administrator created; a password setup email has been queued.');
 
     return 0;
 })->purpose('Create a platform administrator');

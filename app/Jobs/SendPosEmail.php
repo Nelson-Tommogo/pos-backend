@@ -93,9 +93,14 @@ class SendPosEmail implements ShouldQueue
         DB::transaction(function (): void {
             $user = User::where('shop_id', $this->shop)->lockForUpdate()->find($this->record);
             if ($user !== null) {
-                Password::sendResetLink(['email' => $user->email], function (User $recipient, string $token): void {
+                $status = Password::sendResetLink(['email' => $user->email], function (User $recipient, string $token): string {
                     $recipient->sendAccountSetupNotification($token);
+
+                    return Password::RESET_LINK_SENT;
                 });
+                if ($status !== Password::RESET_LINK_SENT) {
+                    throw new \RuntimeException("Could not send the account setup email for user {$user->id}: {$status}");
+                }
             }
         });
     }

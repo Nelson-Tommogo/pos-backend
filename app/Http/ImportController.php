@@ -19,7 +19,7 @@ class ImportController
         ],
         'customers' => ['name', 'email', 'phone', 'address', 'credit_limit_minor'],
         'suppliers' => ['name', 'email', 'phone', 'address'],
-        'users' => ['name', 'email', 'password', 'role', 'branch_id'],
+        'users' => ['name', 'email', 'role', 'branch_id'],
     ];
 
     public function template(Workspace $workspace, string $resource)

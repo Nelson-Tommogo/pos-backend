@@ -51,11 +51,12 @@ class AdministrationController
         if (is_string($input['email'] ?? null)) {
             $input['email'] = strtolower($input['email']);
         }
+        $input['password'] ??= Str::random(48);
 
         return validator($input, [
             'name' => 'required|string|max:160',
             'email' => 'required|email|max:255|unique:users',
-            'password' => ['required', 'string', 'min:12', 'regex:/\\A[^\\x00]{1,72}\\z/'],
+            'password' => ['sometimes', 'required', 'string', 'min:12', 'regex:/\\A[^\\x00]{1,72}\\z/'],
         ] + $extraRules)->validate();
     }
 
@@ -111,6 +112,9 @@ class AdministrationController
     public function saveUser(Workspace $workspace, array $input, ?User $user = null): User
     {
         $required = $user ? 'sometimes|required' : 'required';
+        if ($user === null) {
+            $input['password'] ??= Str::random(48);
+        }
         if (is_string($input['email'] ?? null)) {
             $input['email'] = strtolower($input['email']);
         }
