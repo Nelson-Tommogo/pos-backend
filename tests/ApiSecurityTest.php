@@ -235,7 +235,11 @@ final class ApiSecurityTest extends PostgresCase
         ]);
         $this->assertSame('https://register.example.test', $allowed->headers->get('Access-Control-Allow-Origin'));
 
-        foreach (['https://pos-preview.vercel.app', 'https://admin.ntglobaltechnologiessolutions.co.ke'] as $origin) {
+        foreach ([
+            'https://pos-preview.vercel.app',
+            'https://ntglobaltechnologies.com',
+            'https://pos.ntglobaltechnologies.com',
+        ] as $origin) {
             $allowedPattern = $this->request('OPTIONS', 'me', headers: [
                 'HTTP_ORIGIN' => $origin, 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
             ]);
