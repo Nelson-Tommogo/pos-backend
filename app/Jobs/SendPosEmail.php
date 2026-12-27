@@ -136,7 +136,9 @@ class SendPosEmail implements ShouldQueue
         $lines = [$shop, "Receipt #{$sale->id}", ''];
         foreach (json_decode($sale->items) as $item) {
             $amount = $this->formatMoney($item->total_minor, $sale->currency);
-            $lines[] = "{$item->quantity} × {$item->name}: {$amount}";
+            $quantity = $item->sale_quantity ?? $item->quantity;
+            $unit = isset($item->sale_unit) ? " {$item->sale_unit}" : '';
+            $lines[] = "{$quantity}{$unit} × {$item->name}: {$amount}";
         }
         $lines[] = 'Subtotal: '.$this->formatMoney($sale->subtotal_minor, $sale->currency);
         $lines[] = 'Tax: '.$this->formatMoney($sale->tax_minor, $sale->currency);

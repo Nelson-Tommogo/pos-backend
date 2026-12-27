@@ -281,6 +281,15 @@ Product output includes calculated stock fields; stock is branch-specific.
 Capability flags in settings govern weighed goods, variants, modifiers, batch
 expiry, and other optional product/sale fields.
 
+Products may define package-to-base-unit multipliers using
+`unit_conversions`, for example `{"dozen":12,"case":24}` on a product whose
+base `unit` is `piece`. Purchases accept `unit` and convert received stock into
+base units; `cost_minor` is per selected purchase unit. Checkout accepts
+`quantity` plus an optional configured `unit`; prices remain per base unit and
+sale responses include the selected `sale_quantity`/`sale_unit` plus converted
+base `quantity` (or `weight` for weighed stock). For weighed products, send
+either `weight` in kilograms or a package `quantity` with `unit`, not both.
+
 ### Inventory and purchasing
 
 | Method | Endpoint | Frontend use |

@@ -159,7 +159,7 @@ class ImportController
             foreach ($this->xml($zip, $target)->sheetData->row as $line) {
                 $row = [];
                 foreach ($line->c as $cell) {
-                    if (! preg_match('/^([A-M])[0-9]+$/D', (string) $cell['r'], $match)) {
+                    if (! preg_match('/^([A-N])[0-9]+$/D', (string) $cell['r'], $match)) {
                         if (isset($cell->v) || isset($cell->is) || isset($cell->f)) {
                             $this->invalid('The worksheet has extra columns.');
                         }
@@ -219,7 +219,7 @@ class ImportController
 
     private function append(array &$rows, array $row): void
     {
-        if (count($row) > 7) {
+        if (count($row) > 14) {
             $this->invalid('The file has too many columns.');
         }
         foreach ($row as $value) {

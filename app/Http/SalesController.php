@@ -1044,7 +1044,8 @@ class SalesController
                 }
                 if ($product->unit !== 'kg'
                     || (isset($item['weight']) === isset($item['quantity']))
-                    || (isset($item['quantity']) && ! isset($item['unit']))) {
+                    || (isset($item['quantity']) && ! isset($item['unit']))
+                    || (isset($item['weight']) && isset($item['unit']))) {
                     throw ValidationException::withMessages(["items.$index.weight" => 'Provide a weight in kilograms or a configured package quantity.']);
                 }
             } elseif (! isset($item['quantity']) || isset($item['weight'])) {

@@ -67,4 +67,50 @@ final class PosWorkflowTest extends PostgresCase
         $this->assertCount(1, $receipt);
         $this->assertSame('buyer@example.test', $receipt->first()->getEnvelope()->getRecipients()[0]->getAddress());
     }
+
+    public function testPackagePurchasesAndSalesConvertToBaseUnitStock(): void
+    {
+        [$admin] = $this->shop($this->platform());
+        $branch = $this->branch($admin);
+        [$cashier] = $this->cashier($admin, $branch);
+        $product = $this->api(201, 'POST', 'products', [
+            'name' => 'Bottled water',
+            'sku' => 'WATER-01',
+            'unit' => 'piece',
+            'unit_conversions' => ['dozen' => 12, 'case' => 24],
+            'price_minor' => 100,
+            'cost_minor' => 60,
+        ], $admin)['id'];
+        $supplier = $this->api(201, 'POST', 'suppliers', ['name' => 'Water Supplier'], $admin)['id'];
+
+        $purchase = $this->api(201, 'POST', 'purchases', [
+            'branch_id' => $branch,
+            'supplier_id' => $supplier,
+            'items' => [['product_id' => $product, 'quantity' => 2, 'unit' => 'dozen', 'cost_minor' => 900]],
+        ], $admin);
+        $this->assertSame(24, $purchase['items'][0]['base_quantity']);
+        $this->api(200, 'POST', "purchases/{$purchase['id']}/receive", token: $admin);
+
+        $saleByDozen = $this->api(201, 'POST', 'sales/checkout', [
+            'idempotency_key' => $this->key(),
+            'branch_id' => $branch,
+            'items' => [['product_id' => $product, 'quantity' => 1, 'unit' => 'dozen']],
+            'method' => 'cash',
+        ], $cashier);
+        $this->assertSame(1200, $saleByDozen['subtotal_minor']);
+        $this->assertSame(1, $saleByDozen['items'][0]['sale_quantity']);
+        $this->assertSame('dozen', $saleByDozen['items'][0]['sale_unit']);
+        $this->assertSame(12, $saleByDozen['items'][0]['quantity']);
+
+        $saleByPiece = $this->api(201, 'POST', 'sales/checkout', [
+            'idempotency_key' => $this->key(),
+            'branch_id' => $branch,
+            'items' => [['product_id' => $product, 'quantity' => 2]],
+            'method' => 'cash',
+        ], $cashier);
+        $this->assertSame(200, $saleByPiece['subtotal_minor']);
+        $this->assertSame(2, $saleByPiece['items'][0]['sale_quantity']);
+        $this->assertSame('piece', $saleByPiece['items'][0]['sale_unit']);
+        $this->assertSame(10, $this->api(200, 'GET', "inventory/$branch/$product", token: $admin)['quantity']);
+    }
 }
