@@ -4,7 +4,7 @@ use App\Http\ApiResponseEnvelope;
 use App\Http\EnsureActiveSession;
 use App\Http\OpaqueApiIds;
 use App\Http\PrivateApiResponse;
-use Illuminate\Auth\Middleware\Authenticate;
+use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -21,7 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->prepend(PrivateApiResponse::class);
         $middleware->appendToGroup('api', OpaqueApiIds::class);
-        $middleware->prependToPriorityList(Authenticate::class, EnsureActiveSession::class);
+        $middleware->prependToPriorityList(AuthenticatesRequests::class, EnsureActiveSession::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
