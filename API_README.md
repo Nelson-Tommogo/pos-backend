@@ -33,6 +33,8 @@ Platform admins read shop-scoped collections across all shops by default. They m
 
 All identifiers in API responses and requests are opaque 20-character lowercase alphanumeric strings. This includes entity IDs and foreign-key IDs such as `shop_id`, `branch_id`, and `product_id`. Treat them as strings; do not construct IDs from database sequences. The database retains numeric keys internally.
 
+Apply the `api_public_ids` migration (`php artisan migrate --force`) before deploying this API version. Existing records receive stable public IDs lazily as the API returns them.
+
 ## Frontend connection
 
 Set the frontend API base URL to `http://127.0.0.1:8000/api/v1`. The backend's `FRONTEND_URL` must match the browser origin exactly, including scheme and port. For example, for Nuxt on port 3000:
