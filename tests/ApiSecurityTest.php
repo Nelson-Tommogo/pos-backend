@@ -3,74 +3,21 @@
 namespace Tests;
 
 use App\Models\User;
-use Database\Seeders\NTGlobalTechnologiesDemoSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 
 final class ApiSecurityTest extends PostgresCase
 {
-    public function testDemoSeederIsIdempotentAndCreatesSampleShopRecords(): void
+    public function testDatabaseSeederDoesNotCreateDemoRecords(): void
     {
-        for ($run = 0; $run < 2; $run++) {
-            $this->assertSame(0, Artisan::call('db:seed', [
-                '--class' => NTGlobalTechnologiesDemoSeeder::class,
-                '--force' => true,
-            ]), Artisan::output());
-        }
-
-        $shopId = DB::table('shops')->where('name', 'NTGlobalTechnologies Demo Shop')->value('id');
-        $this->assertNotNull($shopId);
-        $this->assertSame(2, DB::table('users')->where('shop_id', $shopId)->count());
-        $admin = User::where('email', 'admin@ntglobaltechnologies.test')->firstOrFail();
-        $this->assertSame('platform_admin', $admin->role);
-        $this->assertNull($admin->shop_id);
-        $this->assertTrue(Hash::check('NTGlobalTechnologies-Demo-123!', $admin->password));
-        $platformToken = $admin->createToken('test')->plainTextToken;
-        $this->assertCount(1, $this->api(200, 'GET', 'shops', token: $platformToken)['data']);
-        $this->api(422, 'GET', 'sales', token: $platformToken);
-        $this->assertCount(4, $this->api(200, 'GET', "sales?shop_id=$shopId", token: $platformToken)['data']);
-        $allAnalytics = $this->api(200, 'GET', 'analytics', token: $platformToken);
-        $this->assertCount(1, $allAnalytics['shops']);
-        $this->assertSame(4, $allAnalytics['shops'][0]['totals']['sale_count']);
-        $shopAnalytics = $this->api(200, 'GET', "analytics?shop_id=$shopId", token: $platformToken);
-        $this->assertSame(4, $shopAnalytics['shops'][0]['totals']['sale_count']);
-        $this->assertCount(4, $this->api(200, 'GET', "payments?shop_id=$shopId", token: $platformToken)['data']);
-        $this->assertCount(2, $this->api(200, 'GET', "purchases?shop_id=$shopId", token: $platformToken)['data']);
-        $this->assertCount(4, $this->api(200, 'GET', "products?shop_id=$shopId", token: $platformToken)['data']);
-        $this->assertCount(4, $this->api(200, 'GET', "inventory?shop_id=$shopId", token: $platformToken)['data']);
-        $this->assertCount(11, $this->api(200, 'GET', "inventory/movements?shop_id=$shopId", token: $platformToken)['data']);
-        $this->assertCount(3, $this->api(200, 'GET', "expenses?shop_id=$shopId", token: $platformToken)['data']);
-        $this->assertCount(1, $this->api(200, 'GET', "registers?shop_id=$shopId", token: $platformToken)['data']);
-        $this->api(200, 'GET', "billing/subscription?shop_id=$shopId", token: $platformToken);
-        $this->api(422, 'GET', 'sales?shop_id=999999', token: $platformToken);
-
-        $businessAdmin = User::where('email', 'shopadmin@ntglobaltechnologies.test')->firstOrFail();
-        $this->assertSame('administrator', $businessAdmin->role);
-        $this->assertSame($shopId, $businessAdmin->shop_id);
-        $businessToken = $businessAdmin->createToken('test')->plainTextToken;
-        $this->api(403, 'GET', 'shops', token: $businessToken);
-        $this->assertCount(4, $this->api(200, 'GET', "sales?shop_id=999999", token: $businessToken)['data']);
-        $this->api(200, 'PATCH', 'settings', ['name' => 'Updated demo shop'], $businessToken);
-        $events = $this->api(200, 'GET', "audit-events?shop_id=$shopId", token: $platformToken);
-        $this->assertSame('settings.update', $events['data'][0]['action']);
-        $this->api(403, 'PATCH', "settings?shop_id=$shopId", ['name' => 'Platform write attempt'], $platformToken);
-        $this->assertSame(1, DB::table('branches')->where('shop_id', $shopId)->count());
-        $this->assertSame(1, DB::table('registers')->where('shop_id', $shopId)->count());
-        $this->assertSame(4, DB::table('products')->where('shop_id', $shopId)->count());
-        $this->assertSame(4, DB::table('inventory')->where('shop_id', $shopId)->count());
-        $this->assertSame(11, DB::table('stock_movements')->where('shop_id', $shopId)->count());
-        $this->assertSame(1, DB::table('suppliers')->where('shop_id', $shopId)->count());
-        $this->assertSame(2, DB::table('customers')->where('shop_id', $shopId)->count());
-        $this->assertSame(2, DB::table('purchases')->where('shop_id', $shopId)->count());
-        $this->assertSame(1, DB::table('purchases')->where('shop_id', $shopId)->whereNotNull('received_at')->count());
-        $this->assertSame(4, DB::table('sales')->where('shop_id', $shopId)->count());
-        $this->assertSame(4, DB::table('payments')->where('shop_id', $shopId)->count());
-        $this->assertSame(3, DB::table('expenses')->where('shop_id', $shopId)->count());
-        $this->assertSame(18000, DB::table('customers')->where('shop_id', $shopId)->where('email', 'grace@example.test')->value('balance_minor'));
+        $this->assertSame(0, Artisan::call('db:seed', ['--force' => true]), Artisan::output());
+        $this->assertSame(0, DB::table('shops')->count());
+        $this->assertSame(0, DB::table('users')->count());
+        $this->assertSame(0, DB::table('products')->count());
+        $this->assertSame(0, DB::table('sales')->count());
     }
 
     public function testPlatformAnalyticsGroupsCurrenciesAndAcceptsShopAndBranchFilters(): void

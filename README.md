@@ -54,23 +54,17 @@ php artisan serve
 
 Open `http://localhost:8000/up` to check that Laravel boots. Use `php artisan migrate:status` and a request to the API to verify the database connection.
 
-In another terminal, bootstrap a super admin using one of these commands.
+In another terminal, create the platform administrator. You will be prompted to set a password.
 
 ```bash
-# Local or testing only. Password is password123.
-php artisan pos:platform-admin alex@northstar.store --demo
-
-# Regular account. The command prompts for a password.
 php artisan pos:platform-admin you@example.com
 ```
 
-For a local demo shop with a branch, register, administrator, cashier, products, stock, supplier, and customers, run:
+Database seeding does not create users, shops, or sample business records. Create real business data through the authenticated API.
 
 ```bash
 php artisan db:seed
 ```
-
-The demo accounts are `admin@ntglobaltechnologies.test` (platform super admin), `shopadmin@ntglobaltechnologies.test` (demo shop business administrator), and `cashier@ntglobaltechnologies.test`; all use password `NTGlobalTechnologies-Demo-123!`. Demo seeding is idempotent and is blocked outside local and testing environments. Change these local-only passwords before exposing the app to a network.
 
 Set `FRONTEND_URL` to the exact Nuxt origin, such as `http://localhost:3000`. It configures CORS and the destination of account setup and password reset links. CORS also accepts HTTPS origins on `*.vercel.app` and `ntglobaltechnologiessolutions.co.ke` (including its subdomains). See [Email notifications](#email-notifications) for local and production delivery. Allow at least 5 MB for individual uploads in PHP and allow multipart overhead in the PHP and reverse proxy request size limits.
 
@@ -87,7 +81,7 @@ POS_TEST_DATABASE=northstar_test composer test
 
 ## First sale walkthrough
 
-Run this in Bash with `curl` and `jq` against a local development database with the demo super admin. The sample creates a new shop and sample records each time.
+Run this in Bash with `curl` and `jq` against a local development database after creating a platform admin. The walkthrough creates a new shop and example records each time.
 
 ```bash
 set -euo pipefail
@@ -96,10 +90,13 @@ API=http://127.0.0.1:8000/api/v1
 STAMP=$(date +%s)
 ADMIN_EMAIL="admin-${STAMP}@example.com"
 ADMIN_PASSWORD='LocalOnly-Demo-123!'
+: "${PLATFORM_ADMIN_EMAIL:?Set PLATFORM_ADMIN_EMAIL to your platform admin email}"
+: "${PLATFORM_ADMIN_PASSWORD:?Set PLATFORM_ADMIN_PASSWORD to your platform admin password}"
 JSON=(-H 'Accept: application/json' -H 'Content-Type: application/json')
 
 SUPER_TOKEN=$(curl -fsS "${JSON[@]}" "$API/auth/login" \
-  -d '{"email":"alex@northstar.store","password":"password123"}' | jq -er '.data.token')
+  -d "$(jq -n --arg email "$PLATFORM_ADMIN_EMAIL" --arg password "$PLATFORM_ADMIN_PASSWORD" \
+    '{email:$email,password:$password}')" | jq -er '.data.token')
 
 SHOP_ID=$(curl -fsS "${JSON[@]}" -H "Authorization: Bearer $SUPER_TOKEN" "$API/shops" \
   -d "$(jq -n --arg email "$ADMIN_EMAIL" --arg password "$ADMIN_PASSWORD" \

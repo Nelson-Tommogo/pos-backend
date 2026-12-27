@@ -1,6 +1,6 @@
 # NTGlobalTechnologies POS API
 
-Frontend integration guide for the local Laravel API. This documents the registered `/api/v1` routes and the seeded local demo accounts.
+Frontend integration guide for the local Laravel API. This documents the registered `/api/v1` routes.
 
 > **Response contract:** All frontend-facing JSON API responses use the standard
 > `{ "data": ..., "meta": ..., "errors": ... }` envelope. See
@@ -14,7 +14,6 @@ From the backend project root, make sure PostgreSQL is running and the `.env` da
 
 ```bash
 php artisan migrate
-php artisan db:seed
 php artisan serve --host=127.0.0.1 --port=8000
 ```
 
@@ -24,15 +23,7 @@ The local API base URL is:
 http://127.0.0.1:8000/api/v1
 ```
 
-The root page at `http://127.0.0.1:8000/` displays `NTGlobalTechnologies POS Server is running.` The health check is `http://127.0.0.1:8000/up`. Seeded local users:
-
-| Role | Email | Password |
-| --- | --- | --- |
-| Platform super admin | `admin@ntglobaltechnologies.test` | `NTGlobalTechnologies-Demo-123!` |
-| Demo shop business administrator | `shopadmin@ntglobaltechnologies.test` | `NTGlobalTechnologies-Demo-123!` |
-| Cashier | `cashier@ntglobaltechnologies.test` | `NTGlobalTechnologies-Demo-123!` |
-
-Use the platform super admin for `/shops`, `/shops/{shop}/administrators`, and other platform-only endpoints. The separate business administrator belongs to the demo shop and manages that shop's operations. The seeder creates four products with opening and received-purchase stock movements, two purchase orders (one received and one pending), four sample sales with cash, M-Pesa, card, and credit payments, three expenses, a supplier, and two customers. The credit sale creates an outstanding customer balance. Seeding is safe to rerun and only works in local or testing environments. The demo credentials are for local testing only; do not expose them on a public deployment.
+The root page at `http://127.0.0.1:8000/` displays `NTGlobalTechnologies POS Server is running.` The health check is `http://127.0.0.1:8000/up`. Database seeding does not create sample users or business records. Create a platform administrator with `php artisan pos:platform-admin admin@example.com`; the command prompts for a password. Then create shops and users through the API.
 
 Role and branch permissions are enforced by the API independently of frontend navigation. Business administrators can access their whole shop; managers and other staff are restricted to their assigned branch for operational records and only to the API areas granted to their role. Platform-only endpoints require a platform admin. Use `GET /me` to select role-aware frontend navigation; a hidden frontend screen is not a substitute for API authorization.
 
@@ -90,7 +81,7 @@ export async function api(path, { token, body, headers: suppliedHeaders, ...opti
 
 const session = await api('/auth/login', {
   method: 'POST',
-  body: { email: 'admin@ntglobaltechnologies.test', password: 'NTGlobalTechnologies-Demo-123!' },
+  body: { email: 'admin@example.com', password: 'your-platform-admin-password' },
 });
 const currentUser = await api('/me', { token: session.data.token });
 ```
