@@ -3,7 +3,7 @@
 namespace Tests;
 
 use App\Models\User;
-use Database\Seeders\OmnipowerDemoSeeder;
+use Database\Seeders\NTGlobalTechnologiesDemoSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
@@ -17,18 +17,18 @@ final class ApiSecurityTest extends PostgresCase
     {
         for ($run = 0; $run < 2; $run++) {
             $this->assertSame(0, Artisan::call('db:seed', [
-                '--class' => OmnipowerDemoSeeder::class,
+                '--class' => NTGlobalTechnologiesDemoSeeder::class,
                 '--force' => true,
             ]), Artisan::output());
         }
 
-        $shopId = DB::table('shops')->where('name', 'Omnipower Demo Shop')->value('id');
+        $shopId = DB::table('shops')->where('name', 'NTGlobalTechnologies Demo Shop')->value('id');
         $this->assertNotNull($shopId);
         $this->assertSame(2, DB::table('users')->where('shop_id', $shopId)->count());
-        $admin = User::where('email', 'admin@omnipower.test')->firstOrFail();
+        $admin = User::where('email', 'admin@ntglobaltechnologies.test')->firstOrFail();
         $this->assertSame('platform_admin', $admin->role);
         $this->assertNull($admin->shop_id);
-        $this->assertTrue(Hash::check('Omnipower-Demo-123!', $admin->password));
+        $this->assertTrue(Hash::check('NTGlobalTechnologies-Demo-123!', $admin->password));
         $platformToken = $admin->createToken('test')->plainTextToken;
         $this->assertCount(1, $this->api(200, 'GET', 'shops', token: $platformToken)['data']);
         $this->api(422, 'GET', 'sales', token: $platformToken);
@@ -48,7 +48,7 @@ final class ApiSecurityTest extends PostgresCase
         $this->api(200, 'GET', "billing/subscription?shop_id=$shopId", token: $platformToken);
         $this->api(422, 'GET', 'sales?shop_id=999999', token: $platformToken);
 
-        $businessAdmin = User::where('email', 'shopadmin@omnipower.test')->firstOrFail();
+        $businessAdmin = User::where('email', 'shopadmin@ntglobaltechnologies.test')->firstOrFail();
         $this->assertSame('administrator', $businessAdmin->role);
         $this->assertSame($shopId, $businessAdmin->shop_id);
         $businessToken = $businessAdmin->createToken('test')->plainTextToken;
@@ -235,7 +235,7 @@ final class ApiSecurityTest extends PostgresCase
         ]);
         $this->assertSame('https://register.example.test', $allowed->headers->get('Access-Control-Allow-Origin'));
 
-        foreach (['https://pos-preview.vercel.app', 'https://admin.omnipowersolutions.co.ke'] as $origin) {
+        foreach (['https://pos-preview.vercel.app', 'https://admin.ntglobaltechnologiessolutions.co.ke'] as $origin) {
             $allowedPattern = $this->request('OPTIONS', 'me', headers: [
                 'HTTP_ORIGIN' => $origin, 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
             ]);

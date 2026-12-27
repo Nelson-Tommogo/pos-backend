@@ -1,4 +1,4 @@
-# Omnipower POS API
+# NTGlobalTechnologies POS API
 
 Frontend integration guide for the local Laravel API. This documents the registered `/api/v1` routes and the seeded local demo accounts.
 
@@ -24,13 +24,13 @@ The local API base URL is:
 http://127.0.0.1:8000/api/v1
 ```
 
-The root page at `http://127.0.0.1:8000/` displays `Omnipower POS Server is running.` The health check is `http://127.0.0.1:8000/up`. Seeded local users:
+The root page at `http://127.0.0.1:8000/` displays `NTGlobalTechnologies POS Server is running.` The health check is `http://127.0.0.1:8000/up`. Seeded local users:
 
 | Role | Email | Password |
 | --- | --- | --- |
-| Platform super admin | `admin@omnipower.test` | `Omnipower-Demo-123!` |
-| Demo shop business administrator | `shopadmin@omnipower.test` | `Omnipower-Demo-123!` |
-| Cashier | `cashier@omnipower.test` | `Omnipower-Demo-123!` |
+| Platform super admin | `admin@ntglobaltechnologies.test` | `NTGlobalTechnologies-Demo-123!` |
+| Demo shop business administrator | `shopadmin@ntglobaltechnologies.test` | `NTGlobalTechnologies-Demo-123!` |
+| Cashier | `cashier@ntglobaltechnologies.test` | `NTGlobalTechnologies-Demo-123!` |
 
 Use the platform super admin for `/shops`, `/shops/{shop}/administrators`, and other platform-only endpoints. The separate business administrator belongs to the demo shop and manages that shop's operations. The seeder creates four products with opening and received-purchase stock movements, two purchase orders (one received and one pending), four sample sales with cash, M-Pesa, card, and credit payments, three expenses, a supplier, and two customers. The credit sale creates an outstanding customer balance. Seeding is safe to rerun and only works in local or testing environments. The demo credentials are for local testing only; do not expose them on a public deployment.
 
@@ -48,7 +48,7 @@ Set the frontend API base URL to `http://127.0.0.1:8000/api/v1`. The backend's `
 FRONTEND_URL=http://localhost:3000
 ```
 
-Restart Laravel after changing `.env`. CORS also accepts HTTPS origins on `*.vercel.app` and `omnipowersolutions.co.ke` (including subdomains).
+Restart Laravel after changing `.env`. CORS also accepts HTTPS origins on `*.vercel.app` and `ntglobaltechnologiessolutions.co.ke` (including subdomains).
 
 Send these headers on requests:
 
@@ -90,7 +90,7 @@ export async function api(path, { token, body, headers: suppliedHeaders, ...opti
 
 const session = await api('/auth/login', {
   method: 'POST',
-  body: { email: 'admin@omnipower.test', password: 'Omnipower-Demo-123!' },
+  body: { email: 'admin@ntglobaltechnologies.test', password: 'NTGlobalTechnologies-Demo-123!' },
 });
 const currentUser = await api('/me', { token: session.data.token });
 ```

@@ -9,13 +9,13 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
-final class OmnipowerDemoSeeder extends Seeder
+final class NTGlobalTechnologiesDemoSeeder extends Seeder
 {
-    private const SHOP_NAME = 'Omnipower Demo Shop';
-    private const ADMIN_EMAIL = 'admin@omnipower.test';
-    private const SHOP_ADMIN_EMAIL = 'shopadmin@omnipower.test';
-    private const CASHIER_EMAIL = 'cashier@omnipower.test';
-    private const DEMO_PASSWORD = 'Omnipower-Demo-123!';
+    private const SHOP_NAME = 'NTGlobalTechnologies Demo Shop';
+    private const ADMIN_EMAIL = 'admin@ntglobaltechnologies.test';
+    private const SHOP_ADMIN_EMAIL = 'shopadmin@ntglobaltechnologies.test';
+    private const CASHIER_EMAIL = 'cashier@ntglobaltechnologies.test';
+    private const DEMO_PASSWORD = 'NTGlobalTechnologies-Demo-123!';
 
     public function run(): void
     {
@@ -46,7 +46,7 @@ final class OmnipowerDemoSeeder extends Seeder
 
             if ($platformAdmin === null) {
                 $platformAdmin = User::create([
-                    'name' => 'Omnipower Platform Administrator',
+                    'name' => 'NTGlobalTechnologies Platform Administrator',
                     'email' => self::ADMIN_EMAIL,
                     'password' => self::DEMO_PASSWORD,
                     'role' => 'platform_admin',
@@ -125,9 +125,9 @@ final class OmnipowerDemoSeeder extends Seeder
             ]);
 
             DB::table('suppliers')->updateOrInsert(
-                ['shop_id' => $shopId, 'name' => 'Omnipower Supplies'],
+                ['shop_id' => $shopId, 'name' => 'NTGlobalTechnologies Supplies'],
                 [
-                    'email' => 'supplies@omnipower.test',
+                    'email' => 'supplies@ntglobaltechnologies.test',
                     'phone' => '+254700000101',
                     'address' => 'Nairobi, Kenya',
                 ],
@@ -201,7 +201,7 @@ final class OmnipowerDemoSeeder extends Seeder
 
             $supplierId = (int) DB::table('suppliers')
                 ->where('shop_id', $shopId)
-                ->where('name', 'Omnipower Supplies')
+                ->where('name', 'NTGlobalTechnologies Supplies')
                 ->value('id');
             $customerIds = DB::table('customers')
                 ->where('shop_id', $shopId)
