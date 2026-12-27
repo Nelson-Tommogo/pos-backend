@@ -159,12 +159,12 @@ abstract class PostgresCase extends TestCase
         return [$token, $shop['shop_id'], $email];
     }
 
-    protected function branch(string $admin, string $name = 'Main'): int
+    protected function branch(string $admin, string $name = 'Main'): string
     {
         return $this->api(201, 'POST', 'branches', ['name' => $name], $admin)['id'];
     }
 
-    protected function cashier(string $admin, int $branch): array
+    protected function cashier(string $admin, string $branch): array
     {
         $email = 'cashier@example.test';
         $user = $this->api(201, 'POST', 'users', [

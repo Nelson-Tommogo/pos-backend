@@ -53,7 +53,7 @@ final class SubscriptionBillingTest extends PostgresCase
         return $invoice;
     }
 
-    private function start(int $invoice, string $admin, ?string $key = null, int $status = 202): array
+    private function start(string $invoice, string $admin, ?string $key = null, int $status = 202): array
     {
         return $this->api($status, 'POST', "billing/invoices/$invoice/mpesa", [
             'idempotency_key' => $key ?? $this->key(), 'phone' => '0712345678',

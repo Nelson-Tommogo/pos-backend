@@ -37,6 +37,11 @@ final class OpaqueApiIds
         'payment_attempt_id' => 'subscription_payment_attempts',
         'reference_id' => 'stock_movements',
         'last_invoice_id' => 'subscription_invoices',
+        'from_branch_id' => 'branches',
+        'to_branch_id' => 'branches',
+        'destination_branch_id' => 'branches',
+        'movement_id' => 'stock_movements',
+        'destination_movement_id' => 'stock_movements',
     ];
 
     private const CHILD_ENTITIES = [
@@ -135,7 +140,7 @@ final class OpaqueApiIds
             $entity = $key === 'subject_id'
                 ? $this->subjectEntity($input['subject_type'] ?? null)
                 : (self::FIELD_ENTITIES[$key] ?? null);
-            if ($entity !== null && is_string($value)) {
+            if ($entity !== null && $value !== null && $value !== '') {
                 $decoded = $this->ids->decode($entity, $value);
                 if ($decoded !== null) {
                     $input[$key] = $decoded;
@@ -161,6 +166,11 @@ final class OpaqueApiIds
             if ($key === 'subject_id') {
                 $subjectEntity = $this->subjectEntity($value['subject_type'] ?? null);
                 $mapped[$key] = $subjectEntity === null ? $child : $this->ids->encode($subjectEntity, $child);
+                continue;
+            }
+            if ($key === 'reference_id') {
+                $referenceEntity = $this->referenceEntity($value['reason'] ?? null);
+                $mapped[$key] = $referenceEntity === null ? $child : $this->ids->encode($referenceEntity, $child);
                 continue;
             }
             if (is_string($key) && isset(self::FIELD_ENTITIES[$key])) {
@@ -215,6 +225,9 @@ final class OpaqueApiIds
         if ($first === 'credit-customers') {
             return 'customers';
         }
+        if ($first === 'inventory' && ($segments[1] ?? null) === 'movements') {
+            return 'stock_movements';
+        }
         if ($first === 'inventory' || $first === 'reports' || $first === 'dashboard' || $first === 'analytics') {
             return null;
         }
@@ -233,6 +246,7 @@ final class OpaqueApiIds
         return match ($parameter) {
             'shop' => 'shops',
             'branch' => 'branches',
+            'gift_card' => 'gift_cards',
             'product' => 'products',
             'customer' => 'customers',
             'sale' => 'sales',
@@ -272,6 +286,17 @@ final class OpaqueApiIds
             'tax_category' => 'tax_categories',
             'subscription_payment' => 'subscription_payment_attempts',
             'payment_intent' => 'payment_intents',
+            default => null,
+        };
+    }
+
+    private function referenceEntity(mixed $reason): ?string
+    {
+        return match ($reason) {
+            'transfer_in', 'transfer_out' => 'stock_movements',
+            'purchase' => 'purchases',
+            'sale' => 'sales',
+            'sale_return', 'return' => 'sale_returns',
             default => null,
         };
     }
