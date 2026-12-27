@@ -148,7 +148,7 @@ Expected results are 8 units remaining, a KES 300 receipt at the default zero ta
 For the response envelope, pagination format, copyable fetch helper, and complete endpoint map, use [POS API frontend guide](API_FRONTEND_README.md). Every JSON response has `data`, `meta`, and `errors`; read the endpoint payload from `response.data` and pagination from `response.meta.pagination`. Use [API_README.md](API_README.md) for request fields and workflow-specific rules.
 
 1. Call `POST /auth/login` with `email` and `password`. The envelope's `data` contains `user` and a bearer token valid for 12 hours.
-2. As the super admin, call `POST /shops` with `shop_name`, `name`, `email`, and `password`. To add an administrator to an existing shop, call `POST /shops/{shop}/administrators` with `name`, `email`, and `password`. The API assigns the `administrator` role from the route and uses the shop in the URL.
+2. As the super admin, call `POST /shops` with `shop_name`, `name`, and `email`. To add an administrator to an existing shop, call `POST /shops/{shop}/administrators` with `name` and `email`. Both operations queue an account setup email; the recipient chooses their password from the link. The API assigns the `administrator` role from the route and uses the shop in the URL.
 3. Sign in as that shop administrator, create a branch, and add staff. Use `GET /me` to initialize role-aware navigation. Shop and branch authorization are enforced by the API based on the authenticated user.
 4. Use `POST /auth/forgot-password` with `email` and `POST /auth/reset-password` with `email`, `token`, `password`, and `password_confirmation`. The reset revokes active tokens. `POST /auth/logout` revokes the current token.
 

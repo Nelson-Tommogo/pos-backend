@@ -254,6 +254,13 @@ when creates need `shop_id`.
 | `POST`, `PATCH` | `/users`, `/users/{id}` | Create or update user and role assignment. |
 | `POST` | `/users/invitations` | Invite a staff member to set up an account. |
 
+User create/invitation requests require `name`, `email`, and `role`, plus
+`branch_id` for branch-scoped roles; they do not require a password. The
+backend generates a random temporary credential and queues a one-time
+password-setup email. The recipient chooses their password from that link.
+The users import template also omits passwords. Production delivery requires
+configured SMTP and a running `mail` queue worker.
+
 ### Catalog and directories
 
 `{resource}` is `branches`, `customers`, `products`, `suppliers`, or `expenses`.
