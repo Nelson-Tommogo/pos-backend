@@ -51,7 +51,9 @@ class AdministrationController
         if (is_string($input['email'] ?? null)) {
             $input['email'] = strtolower($input['email']);
         }
-        $input['password'] ??= Str::random(48);
+        if (! isset($input['password']) || $input['password'] === '') {
+            $input['password'] = Str::random(48);
+        }
 
         return validator($input, [
             'name' => 'required|string|max:160',
@@ -110,8 +112,8 @@ class AdministrationController
     public function saveUser(Workspace $workspace, array $input, ?User $user = null): User
     {
         $required = $user ? 'sometimes|required' : 'required';
-        if ($user === null) {
-            $input['password'] ??= Str::random(48);
+        if ($user === null && (! isset($input['password']) || $input['password'] === '')) {
+            $input['password'] = Str::random(48);
         }
         if (is_string($input['email'] ?? null)) {
             $input['email'] = strtolower($input['email']);

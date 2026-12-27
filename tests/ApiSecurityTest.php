@@ -234,6 +234,7 @@ final class ApiSecurityTest extends PostgresCase
         $created = $this->api(201, 'POST', 'users', [
             'name' => 'New Cashier',
             'email' => 'new-cashier@example.test',
+            'password' => '',
             'role' => 'cashier',
             'branch_id' => $branch,
         ], $admin);
