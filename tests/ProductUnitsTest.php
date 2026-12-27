@@ -16,6 +16,8 @@ final class ProductUnitsTest extends TestCase
         parent::setUp();
         $this->app = require dirname(__DIR__).'/bootstrap/app.php';
         $this->app->make(ConsoleKernel::class)->bootstrap();
+        restore_error_handler();
+        restore_exception_handler();
     }
 
     protected function tearDown(): void
