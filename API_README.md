@@ -194,7 +194,7 @@ Login returns an envelope whose `data` is `{ "user": { ... }, "token": "..." }`.
 | `PATCH` | `/users/{id}` | Shop administrator | Update supplied user fields: `name`, `email`, `password`, `role`, `branch_id`. |
 | `POST` | `/users/invitations` | Shop administrator | `{ "name": "...", "email": "...", "role": "...", "branch_id": 1 }`; sends account setup email. |
 
-Available built-in shop roles: `administrator`, `branch_manager`, `store_manager`, `cashier`, `teller`, `accountant`, `stock_clerk`. Business-scoped roles have no branch assignment; branch-scoped roles require one. The API derives shop scope from the signed-in account; do not send a `shop_id` to choose another tenant.
+Available built-in shop roles: `administrator`, `branch_manager`, `store_manager`, `cashier`, `teller`, `accountant`, `stock_clerk`. Business-scoped roles have no branch assignment; branch-scoped roles require one. Shop users are scoped from their signed-in account and must not send a `shop_id` to access another tenant. Platform admins must send `shop_id` to select the shop for each shop-scoped request.
 
 ### Role-based access control
 

@@ -1,8 +1,9 @@
 # POS API — Frontend Guide
 
-This is the frontend-oriented map of the POS API: how to authenticate, read
-responses, and which endpoint family implements each screen/workflow. All paths
-below are relative to `/api/v1`.
+This is the frontend endpoint guide for the POS API: authentication, response
+handling, shop selection, and the registered endpoint families used by the
+frontend. All paths below are relative to `/api/v1`; generic resource routes
+are listed once with their supported resource names.
 
 The JSON response envelope is a breaking change for clients that previously
 read endpoint fields directly. Update clients to read the payload from `data`
@@ -218,7 +219,7 @@ problem.
 ## 5. Endpoint map
 
 The API separates endpoint groups by POS screen and workflow. The route table
-below is a quick navigation index; linked details in
+below catalogs the frontend-facing routes; linked details in
 [API_README.md](./API_README.md) are the source for exact request fields and
 business rules.
 
