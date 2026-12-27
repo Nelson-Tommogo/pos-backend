@@ -201,6 +201,7 @@ class Workspace
             'paymentId' => 'payments',
             'register' => 'registers',
             'shift' => 'register_shifts',
+            'gift_card' => 'gift_cards',
             'role' => 'roles',
             'invoice' => 'subscription_invoices',
             'attempt' => str_contains($request->path(), '/sales/payment-intents/')
@@ -224,6 +225,8 @@ class Workspace
 
         foreach ([
             'branch_id' => 'branches',
+            'from_branch_id' => 'branches',
+            'to_branch_id' => 'branches',
             'product_id' => 'products',
             'customer_id' => 'customers',
             'sale_id' => 'sales',

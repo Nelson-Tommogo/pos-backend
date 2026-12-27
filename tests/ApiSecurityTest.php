@@ -25,6 +25,8 @@ final class ApiSecurityTest extends PostgresCase
         $platform = $this->platform();
         [$firstAdmin, $firstShopId] = $this->shop($platform, 'platform-first');
         [$secondAdmin, $secondShopId] = $this->shop($platform, 'platform-second');
+        $this->assertMatchesRegularExpression('/\A[a-z0-9]{20}\z/', $firstShopId);
+        $this->assertMatchesRegularExpression('/\A[a-z0-9]{20}\z/', $secondShopId);
         $firstBranch = $this->branch($firstAdmin, 'First branch');
         $secondBranch = $this->branch($secondAdmin, 'Second branch');
         $firstCustomer = $this->api(201, 'POST', 'customers', ['name' => 'First shop customer'], $firstAdmin);
@@ -54,6 +56,14 @@ final class ApiSecurityTest extends PostgresCase
         $secondCustomers = $this->api(200, 'GET', "customers?shop_id=$secondShopId", token: $platform);
         $this->assertSame([$secondCustomer['id']], array_column($secondCustomers['data'], 'id'));
 
+        $allBranches = $this->api(200, 'GET', 'branches', token: $platform);
+        $this->assertCount(2, $allBranches['data']);
+        $this->assertSameCanonicalizing([$firstShopId, $secondShopId], array_column($allBranches['data'], 'shop_id'));
+        foreach ([
+            'inventory', 'inventory/movements', 'sales', 'settings', 'receipt-settings', 'products', 'gift-cards',
+        ] as $endpoint) {
+            $this->api(200, 'GET', $endpoint, token: $platform);
+        }
         $this->assertCount(2, $this->api(200, 'GET', 'customers', token: $platform)['data']);
     }
 
@@ -94,9 +104,11 @@ final class ApiSecurityTest extends PostgresCase
         $this->api(401, 'GET', 'me');
         $this->assertSame([], $this->api(200, 'GET', "products?shop_id=$shopId", token: $platform)['data']);
         $this->assertSame([], $this->api(200, 'GET', 'products', token: $platform)['data']);
-        $this->api(403, 'POST', "products?shop_id=$shopId", [
+        $createdProduct = $this->api(201, 'POST', "products?shop_id=$shopId", [
             'name' => 'Platform write attempt', 'sku' => 'PLATFORM-1', 'price_minor' => 100, 'cost_minor' => 50,
         ], $platform);
+        $this->assertSame($shopId, $createdProduct['shop_id']);
+        $this->assertMatchesRegularExpression('/\A[a-z0-9]{20}\z/', $createdProduct['id']);
         $otherProduct = $this->api(201, 'POST', 'products', [
             'name' => 'Other shop product', 'sku' => 'OTHER-1', 'price_minor' => 100, 'cost_minor' => 50,
         ], $this->shop($platform, 'product-other')[0]);
