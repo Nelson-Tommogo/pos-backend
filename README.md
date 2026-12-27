@@ -89,9 +89,9 @@ set -euo pipefail
 API=http://127.0.0.1:8000/api/v1
 STAMP=$(date +%s)
 ADMIN_EMAIL="admin-${STAMP}@example.com"
-ADMIN_PASSWORD='LocalOnly-Demo-123!'
 : "${PLATFORM_ADMIN_EMAIL:?Set PLATFORM_ADMIN_EMAIL to your platform admin email}"
 : "${PLATFORM_ADMIN_PASSWORD:?Set PLATFORM_ADMIN_PASSWORD to your platform admin password}"
+: "${ADMIN_PASSWORD:?Set ADMIN_PASSWORD to a password for the example shop administrator}"
 JSON=(-H 'Accept: application/json' -H 'Content-Type: application/json')
 
 SUPER_TOKEN=$(curl -fsS "${JSON[@]}" "$API/auth/login" \
