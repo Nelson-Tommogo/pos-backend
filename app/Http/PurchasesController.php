@@ -26,9 +26,10 @@ class PurchasesController
             'branch_id' => "$required|integer",
             'supplier_id' => [$required, 'integer', $workspace->exists('suppliers')],
             'items' => "$required|array|list|min:1|max:100",
-            'items.*' => 'required|array:product_id,quantity,cost_minor',
+            'items.*' => 'required|array:product_id,quantity,unit,cost_minor',
             'items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
             'items.*.quantity' => 'required|numeric|gt:0|lte:1000000',
+            'items.*.unit' => 'sometimes|string|max:24',
             'items.*.cost_minor' => 'required|integer|between:0,1000000000',
         ]);
         if (isset($data['branch_id'])) {
@@ -38,6 +39,9 @@ class PurchasesController
             usort($data['items'], fn ($a, $b) => $a['product_id'] <=> $b['product_id']);
             foreach ($data['items'] as &$item) {
                 $product = $workspace->records('products')->where('id', $item['product_id'])->firstOrFail();
+                $unit = $item['unit'] ?? $product->unit;
+                $conversions = ProductUnits::conversions($product->unit_conversions ?? null);
+                $factor = ProductUnits::factor($unit, $product->unit, $conversions, 'items');
                 $quantity = (string) $item['quantity'];
                 if (preg_match('/\A([0-9]+)(?:\.([0-9]{1,3}))?\z/D', $quantity, $matches) !== 1) {
                     throw \Illuminate\Validation\ValidationException::withMessages([
@@ -45,14 +49,17 @@ class PurchasesController
                     ]);
                 }
                 $fraction = (int) str_pad($matches[2] ?? '', 3, '0');
-                if ($product->unit === 'piece' && $fraction !== 0) {
+                if (($product->unit === 'piece' && ($fraction !== 0 || floor($factor) !== $factor))
+                    || ($unit !== $product->unit && $fraction !== 0)) {
                     throw \Illuminate\Validation\ValidationException::withMessages([
-                        'items' => 'Piece-count purchase quantities must be whole numbers.',
+                        'items' => 'Package purchase quantities must be whole numbers, and piece counts must remain whole.',
                     ]);
                 }
                 $item['quantity'] = $fraction === 0
                     ? (int) $matches[1]
                     : $matches[1].'.'.str_pad((string) $fraction, 3, '0', STR_PAD_LEFT);
+                $item['unit'] = $unit;
+                $item['base_quantity'] = ProductUnits::quantity($item['quantity'], $factor);
             }
             unset($item);
             $data['items'] = json_encode($data['items'], JSON_THROW_ON_ERROR);
@@ -89,7 +96,7 @@ class PurchasesController
                     if (! $product->track_stock) {
                         continue;
                     }
-                    $inventory->move($workspace, $purchase->branch_id, $item->product_id, $item->quantity, 'purchase', $id);
+                    $inventory->move($workspace, $purchase->branch_id, $item->product_id, $item->base_quantity ?? $item->quantity, 'purchase', $id);
                 }
                 $query->update(['received_at' => now()]);
                 $purchase = $this->purchase($query->firstOrFail());

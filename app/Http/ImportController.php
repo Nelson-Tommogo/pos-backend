@@ -14,7 +14,7 @@ class ImportController
 {
     public const COLUMNS = [
         'products' => [
-            'name', 'sku', 'barcode', 'category', 'variant', 'variants', 'unit',
+            'name', 'sku', 'barcode', 'category', 'variant', 'variants', 'unit', 'unit_conversions',
             'tax_bps', 'tax_inclusive', 'price_minor', 'cost_minor', 'active', 'low_stock_threshold',
         ],
         'customers' => ['name', 'email', 'phone', 'address', 'credit_limit_minor'],
@@ -65,7 +65,7 @@ class ImportController
                         continue;
                     }
                     if ($resource === 'products') {
-                        foreach (['variants', 'unit', 'tax_bps', 'tax_inclusive', 'active', 'low_stock_threshold'] as $optionalField) {
+                        foreach (['variants', 'unit', 'unit_conversions', 'tax_bps', 'tax_inclusive', 'active', 'low_stock_threshold'] as $optionalField) {
                             if (($data[$optionalField] ?? null) === null) {
                                 unset($data[$optionalField]);
                             }
@@ -75,6 +75,13 @@ class ImportController
                                 $data['variants'] = json_decode($data['variants'], true, flags: JSON_THROW_ON_ERROR);
                             } catch (\JsonException) {
                                 $this->invalid('The variants column must contain a valid JSON array.');
+                            }
+                        }
+                        if (isset($data['unit_conversions'])) {
+                            try {
+                                $data['unit_conversions'] = json_decode($data['unit_conversions'], true, flags: JSON_THROW_ON_ERROR);
+                            } catch (\JsonException) {
+                                $this->invalid('The unit_conversions column must contain a valid JSON object.');
                             }
                         }
                         $data = $directory->productData($workspace, $data);

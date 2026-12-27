@@ -219,6 +219,8 @@ class DirectoryController
             'variants.*.size' => 'nullable|string|max:64',
             'variants.*.color' => 'nullable|string|max:64',
             'unit' => 'sometimes|in:piece,kg,m,litre',
+            'unit_conversions' => 'sometimes|array|max:20',
+            'unit_conversions.*' => 'required|numeric|gt:1|lte:1000000',
             'is_weighed' => 'sometimes|boolean',
             'track_stock' => 'sometimes|boolean',
             'tax_category_id' => ['nullable', 'integer', $workspace->exists('tax_categories')],
@@ -236,11 +238,16 @@ class DirectoryController
         ])->validate();
         $existing = $id === null ? [] : (array) $workspace->records('products')->where('id', $id)->firstOrFail();
         $effective = array_replace($existing, $data);
-        foreach (['variants', 'modifiers'] as $jsonField) {
+        foreach (['variants', 'modifiers', 'unit_conversions'] as $jsonField) {
             if (is_string($effective[$jsonField] ?? null)) {
                 $effective[$jsonField] = json_decode($effective[$jsonField], true, flags: JSON_THROW_ON_ERROR);
             }
         }
+        ProductUnits::validateConversions(
+            $effective['unit_conversions'] ?? [],
+            $effective['unit'] ?? 'piece',
+            'unit_conversions',
+        );
         $capabilities = $workspace->capabilities();
         $featureFields = [
             'is_weighed' => 'supports_weighed_items',
@@ -266,6 +273,9 @@ class DirectoryController
         if (isset($data['modifiers'])) {
             $data['modifiers'] = json_encode($data['modifiers'], JSON_THROW_ON_ERROR);
         }
+        if (isset($data['unit_conversions'])) {
+            $data['unit_conversions'] = json_encode((object) $data['unit_conversions'], JSON_THROW_ON_ERROR);
+        }
 
         return $data;
     }
@@ -288,7 +298,7 @@ class DirectoryController
             $query->select(
                 'id', 'shop_id', 'name', 'sku', 'barcode', 'category', 'variant', 'variants',
                 'price_minor', 'tax_bps', 'tax_inclusive', 'tax_category_id', 'unit', 'is_weighed',
-                'track_stock', 'modifiers', 'batch_number', 'expiry_date', 'requires_prescription',
+                'unit_conversions', 'track_stock', 'modifiers', 'batch_number', 'expiry_date', 'requires_prescription',
                 'active', 'low_stock_threshold', 'image_path',
             );
         }
@@ -316,6 +326,7 @@ class DirectoryController
     {
         $product->variants = json_decode($product->variants, true, flags: JSON_THROW_ON_ERROR);
         $product->modifiers = json_decode($product->modifiers, true, flags: JSON_THROW_ON_ERROR);
+        $product->unit_conversions = ProductUnits::conversions($product->unit_conversions ?? null);
         if (! isset($product->stock_qty)) {
             $inventory = DB::table('inventory')->where('shop_id', $product->shop_id)
                 ->where('product_id', $product->id);

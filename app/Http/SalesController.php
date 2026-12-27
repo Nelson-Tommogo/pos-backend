@@ -88,10 +88,11 @@ class SalesController
             'register_id' => ['sometimes', 'required', 'integer', $workspace->exists('registers')],
             'device_id' => 'nullable|string|max:120',
             'items' => 'sometimes|array|list|max:100',
-            'items.*' => 'required|array:product_id,quantity,weight,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
+            'items.*' => 'required|array:product_id,quantity,weight,unit,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
             'items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
             'items.*.quantity' => 'sometimes|required|integer|between:1,10000',
             'items.*.weight' => 'sometimes|required|numeric|gt:0|lte:10000',
+            'items.*.unit' => 'sometimes|string|max:24',
             'items.*.variant_id' => 'sometimes|string|max:80',
             'items.*.modifiers' => 'sometimes|array|list|max:100',
             'items.*.modifiers.*' => 'string|max:80',
@@ -153,10 +154,11 @@ class SalesController
         $workspace->authorizePermission('sales.cart.manage');
         $data = $request->validate([
             'items' => 'required|array|list|max:100',
-            'items.*' => 'required|array:product_id,quantity,weight,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
+            'items.*' => 'required|array:product_id,quantity,weight,unit,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
             'items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
             'items.*.quantity' => 'sometimes|required|integer|between:1,10000',
             'items.*.weight' => 'sometimes|required|numeric|gt:0|lte:10000',
+            'items.*.unit' => 'sometimes|string|max:24',
             'items.*.variant_id' => 'sometimes|string|max:80',
             'items.*.modifiers' => 'sometimes|array|list|max:100',
             'items.*.modifiers.*' => 'string|max:80',
@@ -343,10 +345,11 @@ class SalesController
             'sales.*.register_id' => ['sometimes', 'required', 'integer', $workspace->exists('registers')],
             'sales.*.shift_id' => ['sometimes', 'required', 'integer', $workspace->exists('register_shifts')],
             'sales.*.items' => 'required|array|list|min:1|max:100',
-            'sales.*.items.*' => 'required|array:product_id,quantity,weight,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
+            'sales.*.items.*' => 'required|array:product_id,quantity,weight,unit,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
             'sales.*.items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
             'sales.*.items.*.quantity' => 'sometimes|required|integer|between:1,10000',
             'sales.*.items.*.weight' => 'sometimes|required|numeric|gt:0|lte:10000',
+            'sales.*.items.*.unit' => 'sometimes|string|max:24',
             'sales.*.items.*.variant_id' => 'sometimes|string|max:80',
             'sales.*.items.*.modifiers' => 'sometimes|array|list|max:100',
             'sales.*.items.*.modifiers.*' => 'string|max:80',
@@ -484,10 +487,11 @@ class SalesController
             'discount_minor' => 'sometimes|integer|between:0,100000000000',
             'loyalty_points_redeemed' => 'sometimes|integer|between:0,100000000000',
             'items' => 'required|array|list|min:1|max:100',
-            'items.*' => 'required|array:product_id,quantity,weight,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
+            'items.*' => 'required|array:product_id,quantity,weight,unit,variant_id,modifiers,batch_number,expiry_date,prescription_reference,table_id,recipe_deduction',
             'items.*.product_id' => ['required', 'integer', 'distinct', $workspace->exists('products')],
             'items.*.quantity' => 'sometimes|required|integer|between:1,10000',
             'items.*.weight' => 'sometimes|required|numeric|gt:0|lte:10000',
+            'items.*.unit' => 'sometimes|string|max:24',
             'items.*.variant_id' => 'sometimes|string|max:80',
             'items.*.modifiers' => 'sometimes|array|list|max:100',
             'items.*.modifiers.*' => 'string|max:80',
@@ -518,6 +522,7 @@ class SalesController
         }
         $data['items'] = $this->normalizeItems($data['items']);
         $this->validateSaleItemCapabilities($workspace, $data['items']);
+        $data['items'] = $this->normalizeSaleUnits($workspace, $data['items']);
         if (isset($data['gift_card_code'])) {
             $data['gift_card_code'] = strtoupper($data['gift_card_code']);
         }
@@ -863,6 +868,7 @@ class SalesController
     public function quoteAmount(Workspace $workspace, array $items, int $discount): int
     {
         $this->validateSaleItemCapabilities($workspace, $items);
+        $items = $this->normalizeSaleUnits($workspace, $items);
         $shop = $workspace->settings();
         $capabilities = $workspace->capabilities();
         $products = $workspace->records('products')->whereIn('id', array_column($items, 'product_id'))->get()->keyBy('id');
@@ -992,6 +998,9 @@ class SalesController
             if (isset($item['quantity'])) {
                 $normalized['quantity'] = (int) $item['quantity'];
             }
+            if (isset($item['unit'])) {
+                $normalized['unit'] = (string) $item['unit'];
+            }
             if (isset($item['weight'])) {
                 $normalized['weight'] = $this->weightString($this->weightToMilli((string) $item['weight']));
             }
@@ -1021,12 +1030,22 @@ class SalesController
             }
             $variants = json_decode($product->variants, true, flags: JSON_THROW_ON_ERROR);
             $modifiers = json_decode($product->modifiers, true, flags: JSON_THROW_ON_ERROR);
+            $baseUnit = $product->unit ?? 'piece';
+            $itemUnit = $item['unit'] ?? $baseUnit;
+            ProductUnits::factor(
+                $itemUnit,
+                $baseUnit,
+                ProductUnits::conversions($product->unit_conversions ?? null),
+                "items.$index.unit",
+            );
             if ($product->is_weighed) {
                 if (! $capabilities->supports_weighed_items) {
                     throw ValidationException::withMessages(["items.$index.weight" => 'Weighed items are disabled for this shop.']);
                 }
-                if ($product->unit !== 'kg' || ! isset($item['weight']) || isset($item['quantity'])) {
-                    throw ValidationException::withMessages(["items.$index.weight" => 'Provide a weight in kilograms instead of quantity.']);
+                if ($product->unit !== 'kg'
+                    || (isset($item['weight']) === isset($item['quantity']))
+                    || (isset($item['quantity']) && ! isset($item['unit']))) {
+                    throw ValidationException::withMessages(["items.$index.weight" => 'Provide a weight in kilograms or a configured package quantity.']);
                 }
             } elseif (! isset($item['quantity']) || isset($item['weight'])) {
                 throw ValidationException::withMessages(["items.$index.quantity" => 'Provide a whole-number quantity for this product.']);
@@ -1073,6 +1092,50 @@ class SalesController
                 }
             }
         }
+    }
+
+    private function normalizeSaleUnits(Workspace $workspace, array $items): array
+    {
+        $products = $workspace->records('products')
+            ->whereIn('id', array_column($items, 'product_id'))
+            ->get()->keyBy('id');
+        foreach ($items as $index => &$item) {
+            $product = $products[$item['product_id']] ?? null;
+            if ($product === null) {
+                throw ValidationException::withMessages(["items.$index.product_id" => 'The product is unavailable.']);
+            }
+            $baseUnit = $product->unit ?? 'piece';
+            $unit = $item['unit'] ?? $baseUnit;
+            $factor = ProductUnits::factor(
+                $unit,
+                $baseUnit,
+                ProductUnits::conversions($product->unit_conversions ?? null),
+                "items.$index.unit",
+            );
+            if ($product->is_weighed) {
+                if (isset($item['weight'])) {
+                    $item['sale_quantity'] = $item['weight'];
+                    $item['sale_unit'] = $baseUnit;
+                } else {
+                    $baseQuantity = ProductUnits::quantity($item['quantity'], $factor);
+                    $item['sale_quantity'] = (int) $item['quantity'];
+                    $item['sale_unit'] = $unit;
+                    $item['weight'] = $this->weightString($this->weightToMilli(number_format((float) $baseQuantity, 3, '.', '')));
+                    unset($item['quantity']);
+                }
+            } else {
+                $item['sale_quantity'] = (int) $item['quantity'];
+                $item['sale_unit'] = $unit;
+                $item['quantity'] = ProductUnits::quantity($item['quantity'], $factor);
+                if (! is_int($item['quantity'])) {
+                    throw ValidationException::withMessages(["items.$index.unit" => 'This package must convert to a whole number of base units.']);
+                }
+            }
+            unset($item['unit']);
+        }
+        unset($item);
+
+        return $items;
     }
 
     private function selectedVariant(object $product, ?string $variantId): ?array
