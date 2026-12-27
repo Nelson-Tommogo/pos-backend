@@ -29,7 +29,9 @@ Role and branch permissions are enforced by the API independently of frontend na
 
 Platform admins can call `GET /analytics` without selecting a shop. It returns a `shops` array containing an independent analytics report for each shop, including `shop_id`, `shop_name`, and that shop's `currency`; values in different currencies are never added together. Optional filters include `shop_id`, `branch_id`, `from`, `to`, `from_at`, `to_at`, `timezone`, `salesperson_id`, `customer_id`, `product_id`, and `payment_method`. A `branch_id` filter returns only the report for the shop that owns that branch. Shop-user analytics keeps its existing single-shop response shape and tenant scope.
 
-For platform-admin shop-scoped APIs, call `GET /shops` first, select a shop, then include its `shop_id` on every request for that shop, for example `GET /sales?shop_id=1` or `POST /customers?shop_id=1`. A missing or invalid `shop_id` returns `422` by design; inspect `errors.details.shop_id`. Platform admins can select any shop returned by `GET /shops`; shop administrators and staff remain restricted to their own shop even if a different `shop_id` is supplied.
+Platform admins read shop-scoped collections across all shops by default. They may add `?shop_id=<opaque-shop-id>` to narrow a collection. For top-level creation of a shop-owned record without a parent record or branch, send the target `shop_id`, for example `POST /customers?shop_id=<opaque-shop-id>`. Existing records can be read and updated by their opaque ID without a shop selector; the API resolves the owning shop. Missing `shop_id` on a create that requires an explicit target returns `422`; ordinary collection reads do not require it. Shop administrators and staff remain restricted to their own shop even if a different `shop_id` is supplied.
+
+All identifiers in API responses and requests are opaque 20-character lowercase alphanumeric strings. This includes entity IDs and foreign-key IDs such as `shop_id`, `branch_id`, and `product_id`. Treat them as strings; do not construct IDs from database sequences. The database retains numeric keys internally.
 
 ## Frontend connection
 

@@ -175,26 +175,28 @@ retry as another role.
 Normal shop users are always scoped to their signed-in business. Never use a
 client-supplied shop ID to switch tenant.
 
-The global `platform_admin` can access every shop, but selects one shop per
-shop-scoped request:
+The global `platform_admin` can access all shops without selecting a shop:
 
-1. Call `GET /shops` to populate the business selector.
-2. Save the selected shop's numeric `id`.
-3. Add `shop_id=<id>` to every request for that shop, including reads and
-   mutations. For example:
+1. Collection reads return records across all shops by default. Records include
+   their opaque `shop_id` so the frontend can label/group them.
+2. Add `shop_id=<shop-id>` only when creating a top-level shop-owned record
+   that has no existing parent record or branch from which the shop can be
+   determined. Use an opaque shop ID returned by `GET /shops`.
+3. For a read or mutation targeting an existing record, use its opaque record
+   ID; the backend resolves its shop automatically. For example:
 
    ```http
-   GET /api/v1/customers?shop_id=42
+   GET /api/v1/customers
    Authorization: Bearer <token>
    Accept: application/json
    ```
 
-Without a valid `shop_id`, shop-scoped requests return `422` with a
-`shop_id` validation detail. This is intentional: it prevents the frontend
-from accidentally reading or changing the wrong business. It is not a
-permission failure. Platform admins can switch to any shop returned by
-`GET /shops`; shop users cannot select another tenant this way. Platform
-admin accounts cannot be created through the shop role editor.
+Platform admins can optionally pass `shop_id` to narrow a collection read or
+select a shop for a create. Missing `shop_id` on a create that requires a
+target shop returns `422`; ordinary collection reads no longer require it.
+Shop users remain scoped to their signed-in business, and their supplied
+`shop_id` cannot switch tenants. Platform admin accounts cannot be created
+through the shop role editor.
 
 Branch staff are also scoped to their assigned branch for operational records.
 Use IDs returned by the API; do not treat an ID as authorization to access the
@@ -204,17 +206,24 @@ record.
 
 | Reported path | Current backend behavior |
 | --- | --- |
-| `/customers`, `/branches`, `/inventory`, `/inventory/movements`, `/sales`, `/settings`, `/receipt-settings`, `/products`, `/gift-cards` | These routes exist. Platform-admin requests need the selected shop's `?shop_id=<id>`. Collection endpoints return an empty `data` array with `200` when that shop has no records. |
+| `/customers`, `/branches`, `/inventory`, `/inventory/movements`, `/sales`, `/settings`, `/receipt-settings`, `/products`, `/gift-cards` | These routes exist. Platform-admin collection reads return records across shops by default; optionally pass `?shop_id=<opaque-shop-id>` to narrow the results. An empty collection returns `200` with `data: []`. |
 | `/movements` | Not a route. Use `/inventory/movements?shop_id=<id>`. |
 | `/rewards`, `/program` | No rewards or loyalty-program routes are registered. Customer loyalty points are included in customer and sales workflows; there is no separate rewards/program API. |
 | `/promotions`, `/channels`, `/payment-providers` | No such routes are registered. Do not call these paths until those features are added to the backend. |
 
 A `404` from a route that does exist usually means the requested numeric record
-does not exist in the selected shop, or a related branch/product/record ID
-belongs to a different shop. Use IDs returned by the selected shop's API
-responses. A `422` for a mutation can also indicate a missing or invalid body
-field; inspect `errors.details` rather than treating every `422` as a role
-problem.
+does not exist, or a related branch/product/record ID is invalid. Use opaque
+IDs returned by API responses. A `422` can indicate a missing or invalid body
+field, including a missing target `shop_id` on a top-level create; inspect
+`errors.details` rather than treating every `422` as a role problem.
+
+### Opaque IDs
+
+All API entity identifiers and foreign-key identifiers are 20-character,
+lowercase alphanumeric strings (for example, `tthsyr95737563kisabc`). The
+database continues to use numeric keys internally; do not parse, increment,
+or construct API IDs. Treat every ID as an opaque string in route parameters,
+query parameters, and request bodies. IDs are stable once issued.
 
 ## 5. Endpoint map
 
@@ -224,9 +233,10 @@ below catalogs the frontend-facing routes; linked details in
 business rules.
 
 All endpoints below are relative to `/api/v1`. Except for authentication
-endpoints and provider callbacks, the routes require a bearer token. For a
-platform admin, add `?shop_id=<id>` to every shop-scoped endpoint below; for
-shop users, the backend derives the shop from the signed-in user.
+endpoints and provider callbacks, the routes require a bearer token. Platform
+admins read across all shops by default; see
+[shop selection and data isolation](#4-shop-selection-and-data-isolation) for
+when creates need `shop_id`.
 
 ### Shop setup, users, roles, and settings
 
@@ -374,8 +384,8 @@ Filter syntax and definitions are in [API_README.md](./API_README.md).
 Treat `401` as an expired/missing login and `403` as an authorization boundary.
 Hide controls based on the user's assigned role/known permissions only as a UX
 convenience; the server decides every request. Shop admins manage their own
-business, branch staff stay within their branch, and `platform_admin` selects a
-business explicitly for shop-scoped operations.
+business, branch staff stay within their branch, and `platform_admin` can read
+across all shops and manage records by opaque ID.
 
 The backend records audit events for role changes and other privileged actions.
 The frontend should not create duplicate audit events.

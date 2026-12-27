@@ -54,7 +54,7 @@ final class ApiSecurityTest extends PostgresCase
         $secondCustomers = $this->api(200, 'GET', "customers?shop_id=$secondShopId", token: $platform);
         $this->assertSame([$secondCustomer['id']], array_column($secondCustomers['data'], 'id'));
 
-        $this->api(422, 'GET', 'customers', token: $platform);
+        $this->assertCount(2, $this->api(200, 'GET', 'customers', token: $platform)['data']);
     }
 
     public function testPlatformAnalyticsGroupsCurrenciesAndAcceptsShopAndBranchFilters(): void
@@ -92,8 +92,8 @@ final class ApiSecurityTest extends PostgresCase
         [$cashier] = $this->cashier($admin, $branch);
 
         $this->api(401, 'GET', 'me');
-        $this->api(422, 'GET', 'products', token: $platform);
         $this->assertSame([], $this->api(200, 'GET', "products?shop_id=$shopId", token: $platform)['data']);
+        $this->assertSame([], $this->api(200, 'GET', 'products', token: $platform)['data']);
         $this->api(403, 'POST', "products?shop_id=$shopId", [
             'name' => 'Platform write attempt', 'sku' => 'PLATFORM-1', 'price_minor' => 100, 'cost_minor' => 50,
         ], $platform);

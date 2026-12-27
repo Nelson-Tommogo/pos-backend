@@ -36,6 +36,7 @@ final class OpaqueApiIds
         'gift_card_transaction_id' => 'gift_card_transactions',
         'payment_attempt_id' => 'subscription_payment_attempts',
         'reference_id' => 'stock_movements',
+        'last_invoice_id' => 'subscription_invoices',
     ];
 
     private const CHILD_ENTITIES = [
@@ -159,7 +160,7 @@ final class OpaqueApiIds
             }
             if ($key === 'subject_id') {
                 $subjectEntity = $this->subjectEntity($value['subject_type'] ?? null);
-                $mapped[$key] = $this->ids->encode($subjectEntity ?? 'audit_subjects', $child);
+                $mapped[$key] = $subjectEntity === null ? $child : $this->ids->encode($subjectEntity, $child);
                 continue;
             }
             if (is_string($key) && isset(self::FIELD_ENTITIES[$key])) {
@@ -198,6 +199,9 @@ final class OpaqueApiIds
         }
         if ($first === 'sales' && in_array('refund', $segments, true)) {
             return 'sale_returns';
+        }
+        if ($first === 'sales' && in_array('receipt', $segments, true)) {
+            return 'sales';
         }
         if ($first === 'reports' && ($segments[1] ?? null) === 'shifts') {
             return 'register_shifts';
