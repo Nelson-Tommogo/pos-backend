@@ -49,7 +49,7 @@ remain meaningful and should still be checked.
 
 ```json
 {
-  "data": { "id": 42, "name": "Tea" },
+  "data": { "id": "tthsyr95737563kisabc", "name": "Tea" },
   "meta": { "pagination": null },
   "errors": null
 }
@@ -62,7 +62,7 @@ specific (object, array, or `null`).
 
 ```json
 {
-  "data": [{ "id": 42, "name": "Tea" }],
+  "data": [{ "id": "tthsyr95737563kisabc", "name": "Tea" }],
   "meta": {
     "pagination": {
       "current_page": 1,
@@ -211,8 +211,8 @@ record.
 | `/rewards`, `/program` | No rewards or loyalty-program routes are registered. Customer loyalty points are included in customer and sales workflows; there is no separate rewards/program API. |
 | `/promotions`, `/channels`, `/payment-providers` | No such routes are registered. Do not call these paths until those features are added to the backend. |
 
-A `404` from a route that does exist usually means the requested numeric record
-does not exist, or a related branch/product/record ID is invalid. Use opaque
+A `404` from a route that does exist usually means the requested record does
+not exist, or a related branch/product/record ID is invalid. Use opaque
 IDs returned by API responses. A `422` can indicate a missing or invalid body
 field, including a missing target `shop_id` on a top-level create; inspect
 `errors.details` rather than treating every `422` as a role problem.

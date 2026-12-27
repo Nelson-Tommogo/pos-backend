@@ -79,7 +79,7 @@ final class ApiSecurityTest extends PostgresCase
         $this->assertCount(1, $branchFiltered['shops']);
         $this->assertSame($firstShopId, $branchFiltered['shops'][0]['shop_id']);
         $this->api(422, 'GET', "analytics?shop_id=$firstShopId&branch_id=$secondBranch", token: $platform);
-        $this->api(422, 'GET', 'analytics?product_id=999999', token: $platform);
+        $this->api(404, 'GET', 'analytics?product_id=999999', token: $platform);
     }
 
     public function testTenantRoleAndBranchBoundaries(): void
@@ -97,9 +97,12 @@ final class ApiSecurityTest extends PostgresCase
         $this->api(403, 'POST', "products?shop_id=$shopId", [
             'name' => 'Platform write attempt', 'sku' => 'PLATFORM-1', 'price_minor' => 100, 'cost_minor' => 50,
         ], $platform);
+        $otherProduct = $this->api(201, 'POST', 'products', [
+            'name' => 'Other shop product', 'sku' => 'OTHER-1', 'price_minor' => 100, 'cost_minor' => 50,
+        ], $this->shop($platform, 'product-other')[0]);
         $this->api(403, 'GET', 'analytics', token: $cashier);
         $this->api(403, 'GET', 'audit-events', token: $cashier);
-        $this->api(403, 'GET', "inventory/$second/1", token: $cashier);
+        $this->api(403, 'GET', "inventory/$second/{$otherProduct['id']}", token: $cashier);
         $this->api(404, 'GET', "branches/$branch", token: $other);
         $this->api(404, 'GET', 'receipts/'.str_repeat('9', 30), token: $admin);
 

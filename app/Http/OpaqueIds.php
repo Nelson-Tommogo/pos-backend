@@ -56,4 +56,18 @@ final class OpaqueIds
 
         return (int) $internalId;
     }
+
+    public function decodeAny(mixed $publicId): int
+    {
+        if (! is_string($publicId) || ! preg_match('/\A[a-z0-9]{20}\z/', $publicId)) {
+            throw (new ModelNotFoundException)->setModel('API entity', [(string) $publicId]);
+        }
+
+        $internalId = DB::table('api_public_ids')->where('public_id', $publicId)->value('entity_id');
+        if ($internalId === null) {
+            throw (new ModelNotFoundException)->setModel('API entity', [$publicId]);
+        }
+
+        return (int) $internalId;
+    }
 }

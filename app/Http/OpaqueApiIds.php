@@ -35,7 +35,6 @@ final class OpaqueApiIds
         'sale_return_id' => 'sale_returns',
         'gift_card_transaction_id' => 'gift_card_transactions',
         'payment_attempt_id' => 'subscription_payment_attempts',
-        'reference_id' => 'stock_movements',
         'last_invoice_id' => 'subscription_invoices',
         'from_branch_id' => 'branches',
         'to_branch_id' => 'branches',
@@ -137,14 +136,18 @@ final class OpaqueApiIds
                 $input[$key] = $this->mapInput($value);
                 continue;
             }
-            $entity = $key === 'subject_id'
-                ? $this->subjectEntity($input['subject_type'] ?? null)
-                : (self::FIELD_ENTITIES[$key] ?? null);
+            $entity = match ($key) {
+                'subject_id' => $this->subjectEntity($input['subject_type'] ?? null),
+                'reference_id' => $this->referenceEntity($input['reason'] ?? null),
+                default => self::FIELD_ENTITIES[$key] ?? null,
+            };
             if ($entity !== null && $value !== null && $value !== '') {
                 $decoded = $this->ids->decode($entity, $value);
                 if ($decoded !== null) {
                     $input[$key] = $decoded;
                 }
+            } elseif ($key === 'subject_id' && $value !== null && $value !== '') {
+                $input[$key] = $this->ids->decodeAny($value);
             }
         }
 

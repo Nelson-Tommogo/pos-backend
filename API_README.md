@@ -95,7 +95,7 @@ Keep the returned token in the frontend's authenticated-session state and attach
 - Paths in the route tables are relative to `/api/v1`; prepend the local base URL above.
 - Use JSON for normal reads and writes. Uploads use `multipart/form-data`.
 - Money values use integer minor currency units: KES 125.50 is `12550`. The shop currency defaults to KES.
-- IDs in route paths are numeric. `{id}`, `{shop}`, `{branch}`, `{product}`, `{register}`, `{sale}`, `{shift}`, `{customer}`, `{invoice}`, and `{attempt}` are returned by earlier requests.
+- IDs in route paths are opaque strings. `{id}`, `{shop}`, `{branch}`, `{product}`, `{register}`, `{sale}`, `{shift}`, `{customer}`, `{invoice}`, and `{attempt}` must come from earlier API responses.
 - Every frontend-facing JSON response under `/api/v1` uses the same top-level structure:
 
   ```json
@@ -126,7 +126,7 @@ Paginated success example:
 
 ```json
 {
-  "data": [{ "id": 42, "name": "Tea" }],
+  "data": [{ "id": "tthsyr95737563kisabc", "name": "Tea" }],
   "meta": {
     "pagination": {
       "current_page": 1,
@@ -244,10 +244,10 @@ Typical fields:
 | `GET` | `/inventory/{branch}/{product}` | Read one branch/product balance and available quantity. |
 | `PUT` | `/inventory/{branch}/{product}` | Stock roles; `{ "reorder_level": 5 }`. |
 | `GET` | `/inventory/movements` | Stock roles; paginated movement history. |
-| `POST` | `/inventory/adjustments` | Stock roles; `{ "branch_id": 1, "product_id": 1, "delta": 10, "note": "Opening count" }`. |
-| `POST` | `/inventory/transfers` | Shop administrator; `{ "from_branch_id": 1, "to_branch_id": 2, "product_id": 1, "quantity": 3, "note": "..." }`. |
+| `POST` | `/inventory/adjustments` | Stock roles; `{ "branch_id": "<branch-id>", "product_id": "<product-id>", "delta": 10, "note": "Opening count" }`. |
+| `POST` | `/inventory/transfers` | Shop administrator; `{ "from_branch_id": "<branch-id>", "to_branch_id": "<branch-id>", "product_id": "<product-id>", "quantity": 3, "note": "..." }`. |
 | `GET` | `/purchases` or `/purchases/{id}` | Stock/finance roles; list or read purchase. |
-| `POST` | `/purchases` | Stock roles; `{ "branch_id": 1, "supplier_id": 1, "items": [{ "product_id": 1, "quantity": 5, "cost_minor": 1000 }] }`. |
+| `POST` | `/purchases` | Stock roles; `{ "branch_id": "<branch-id>", "supplier_id": "<supplier-id>", "items": [{ "product_id": "<product-id>", "quantity": 5, "cost_minor": 1000 }] }`. |
 | `PATCH` | `/purchases/{id}` | Stock roles; update an unreceived purchase. |
 | `POST` | `/purchases/{id}/receive` | Stock roles; receives the order into inventory; safe to retry. |
 
@@ -270,7 +270,7 @@ Typical fields:
 | `POST` | `/sales` | Create an editable draft with `client_uuid`, `branch_id`, optional `register_id`, `device_id`, and optional `items`. |
 | `PATCH` | `/sales/{sale}` | Replace the draft's item list; completed sales are immutable. |
 | `POST` | `/sales/{sale}/discount` | Manager/admin only; `{ "discount_minor": 500 }`. |
-| `POST` | `/sales/{sale}/override-price` | Manager/admin price approval; `{ "product_id": 1, "price_minor": 900, "reason": "..." }`. |
+| `POST` | `/sales/{sale}/override-price` | Manager/admin price approval; `{ "product_id": "<product-id>", "price_minor": 900, "reason": "..." }`. |
 | `POST` | `/sales/{sale}/complete` | Finalize a draft with an `idempotency_key` and the normal checkout tender/customer fields. Stock, payments, and receipt are committed atomically. |
 | `POST` | `/sync/sales` | Replay up to 50 offline sale requests using each local `client_uuid`; server price/stock are authoritative and each result is `synced` or `conflict`. |
 | `GET` | `/sync/sales/{client_uuid}` | Read the persisted sync result for the authenticated user; managers can read within their shop scope. |
@@ -298,7 +298,7 @@ Checkout body:
   "idempotency_key": "47dc8275-a160-4cbe-a9ea-764d4ffa8420",
   "branch_id": 1,
   "shift_id": 1,
-  "items": [{ "product_id": 1, "quantity": 2 }],
+  "items": [{ "product_id": "<product-id>", "quantity": 2 }],
   "method": "cash"
 }
 ```
@@ -307,7 +307,7 @@ Immediate checkout tender methods are `cash`, `card`, `bank_transfer`, `credit`,
 
 Cash may include `amount_tendered_minor` (or `tenders[].amount_tendered_minor`); it must be at least the amount applied, and the response records server-calculated `change_minor`. A product tax category supplies its rate and inclusive/exclusive mode; otherwise tax uses the product's optional `tax_bps` or the shop default. Inclusive prices extract tax from the listed price; exclusive prices add tax to the net price. Sale lines snapshot the category, rate, and inclusion mode for accurate returns.
 
-Sale items use `{ "product_id": 1, "quantity": 2 }` for counted goods. For an `is_weighed` product, send `{ "product_id": 1, "weight": 0.250 }` instead; weight is in kilograms with up to three decimals. Optional `variant_id`, `modifiers`, `batch_number`, `expiry_date`, `prescription_reference`, `table_id`, and `recipe_deduction` fields are accepted only when their shop capability is enabled. Modifiers are selection metadata only; modifier price calculation is not part of this API yet.
+Sale items use `{ "product_id": "<product-id>", "quantity": 2 }` for counted goods. For an `is_weighed` product, send `{ "product_id": "<product-id>", "weight": 0.250 }` instead; weight is in kilograms with up to three decimals. Optional `variant_id`, `modifiers`, `batch_number`, `expiry_date`, `prescription_reference`, `table_id`, and `recipe_deduction` fields are accepted only when their shop capability is enabled. Modifiers are selection metadata only; modifier price calculation is not part of this API yet.
 
 Managers (`administrator`, `branch_manager`, or `store_manager`) may supply an optional order-level `discount_minor`. It cannot exceed the item subtotal, is applied before tax, and is included in the idempotency hash. Cashiers cannot submit discounts. A customer returned by the customer directory includes `loyalty_points`; checkout may supply `customer_id` and `loyalty_points_redeemed`. The API earns one point per 100 minor units of item subtotal after discounts (rounded down), and redeems one point for one minor unit before tax. Redemption requires sufficient customer points and cannot exceed the remaining item subtotal. Partial/full returns proportionally restore redeemed points and reverse earned points. If previously earned points have already been spent, a return can make the balance negative; points cannot be redeemed until future earnings bring it positive.
 
