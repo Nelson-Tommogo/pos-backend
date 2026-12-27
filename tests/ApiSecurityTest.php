@@ -20,6 +20,43 @@ final class ApiSecurityTest extends PostgresCase
         $this->assertSame(0, DB::table('sales')->count());
     }
 
+    public function testPlatformAdminReadsShopScopedResourcesForExplicitlySelectedShop(): void
+    {
+        $platform = $this->platform();
+        [$firstAdmin, $firstShopId] = $this->shop($platform, 'platform-first');
+        [$secondAdmin, $secondShopId] = $this->shop($platform, 'platform-second');
+        $firstBranch = $this->branch($firstAdmin, 'First branch');
+        $secondBranch = $this->branch($secondAdmin, 'Second branch');
+        $firstCustomer = $this->api(201, 'POST', 'customers', ['name' => 'First shop customer'], $firstAdmin);
+        $secondCustomer = $this->api(201, 'POST', 'customers', ['name' => 'Second shop customer'], $secondAdmin);
+
+        foreach ([
+            'branches',
+            'customers',
+            'products',
+            'inventory',
+            'inventory/movements',
+            'sales',
+            'settings',
+            'receipt-settings',
+            'gift-cards',
+        ] as $endpoint) {
+            $this->api(200, 'GET', "$endpoint?shop_id=$firstShopId", token: $platform);
+            $this->api(200, 'GET', "$endpoint?shop_id=$secondShopId", token: $platform);
+        }
+
+        $firstBranches = $this->api(200, 'GET', "branches?shop_id=$firstShopId", token: $platform);
+        $this->assertSame([$firstBranch], array_column($firstBranches['data'], 'id'));
+        $secondBranches = $this->api(200, 'GET', "branches?shop_id=$secondShopId", token: $platform);
+        $this->assertSame([$secondBranch], array_column($secondBranches['data'], 'id'));
+        $firstCustomers = $this->api(200, 'GET', "customers?shop_id=$firstShopId", token: $platform);
+        $this->assertSame([$firstCustomer['id']], array_column($firstCustomers['data'], 'id'));
+        $secondCustomers = $this->api(200, 'GET', "customers?shop_id=$secondShopId", token: $platform);
+        $this->assertSame([$secondCustomer['id']], array_column($secondCustomers['data'], 'id'));
+
+        $this->api(422, 'GET', 'customers', token: $platform);
+    }
+
     public function testPlatformAnalyticsGroupsCurrenciesAndAcceptsShopAndBranchFilters(): void
     {
         $platform = $this->platform();

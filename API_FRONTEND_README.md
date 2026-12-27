@@ -174,14 +174,46 @@ retry as another role.
 Normal shop users are always scoped to their signed-in business. Never use a
 client-supplied shop ID to switch tenant.
 
-The global `platform_admin` chooses a business using `GET /shops`, then supplies
-`?shop_id=<id>` on shop-scoped calls. Platform admins can manage users and roles
-for any selected shop. Platform admin accounts cannot be created through the
-shop role editor.
+The global `platform_admin` can access every shop, but selects one shop per
+shop-scoped request:
+
+1. Call `GET /shops` to populate the business selector.
+2. Save the selected shop's numeric `id`.
+3. Add `shop_id=<id>` to every request for that shop, including reads and
+   mutations. For example:
+
+   ```http
+   GET /api/v1/customers?shop_id=42
+   Authorization: Bearer <token>
+   Accept: application/json
+   ```
+
+Without a valid `shop_id`, shop-scoped requests return `422` with a
+`shop_id` validation detail. This is intentional: it prevents the frontend
+from accidentally reading or changing the wrong business. It is not a
+permission failure. Platform admins can switch to any shop returned by
+`GET /shops`; shop users cannot select another tenant this way. Platform
+admin accounts cannot be created through the shop role editor.
 
 Branch staff are also scoped to their assigned branch for operational records.
 Use IDs returned by the API; do not treat an ID as authorization to access the
 record.
+
+### Reported endpoint errors
+
+| Reported path | Current backend behavior |
+| --- | --- |
+| `/customers`, `/branches`, `/inventory`, `/inventory/movements`, `/sales`, `/settings`, `/receipt-settings`, `/products`, `/gift-cards` | These routes exist. Platform-admin requests need the selected shop's `?shop_id=<id>`. Collection endpoints return an empty `data` array with `200` when that shop has no records. |
+| `/movements` | Not a route. Use `/inventory/movements?shop_id=<id>`. |
+| `/rewards`, `/program` | No rewards or loyalty-program routes are registered. Customer loyalty points are included in customer and sales workflows; there is no separate rewards/program API. |
+| `/promotions`, `/channels`, `/payment-providers` | No such routes are registered. Do not call these paths until those features are added to the backend. |
+
+A `404` from a route that does exist usually means the requested numeric record
+does not exist in the selected shop, or a related branch/product/record ID
+belongs to a different shop. Use IDs returned by the selected shop's API
+responses. A `422` for a mutation can also indicate a missing or invalid body
+field; inspect `errors.details` rather than treating every `422` as a role
+problem.
 
 ## 5. Endpoint map
 
@@ -189,6 +221,11 @@ The API separates endpoint groups by POS screen and workflow. The route table
 below is a quick navigation index; linked details in
 [API_README.md](./API_README.md) are the source for exact request fields and
 business rules.
+
+All endpoints below are relative to `/api/v1`. Except for authentication
+endpoints and provider callbacks, the routes require a bearer token. For a
+platform admin, add `?shop_id=<id>` to every shop-scoped endpoint below; for
+shop users, the backend derives the shop from the signed-in user.
 
 ### Shop setup, users, roles, and settings
 
@@ -295,6 +332,18 @@ idempotency behavior are described in [API_README.md](./API_README.md).
 
 M-Pesa callback URLs are provider-to-server integrations; the frontend must use
 the payment-intent routes instead.
+
+### Authentication and provider callbacks
+
+| Method | Endpoint | Frontend use |
+| --- | --- | --- |
+| `POST` | `/auth/login` | Public login; returns the user and bearer token. |
+| `POST` | `/auth/forgot-password` | Public password-reset request. |
+| `POST` | `/auth/reset-password` | Public password reset with the emailed token. |
+| `GET` | `/me` | Return the authenticated user's profile and scope. |
+| `POST` | `/auth/logout` | Revoke the current bearer token. |
+| `POST` | `/billing/mpesa/callback` | Daraja provider callback; not called by the frontend. |
+| `POST` | `/payments/mpesa/callback` | Daraja POS-payment callback; not called by the frontend. |
 
 ### Reports, audit, and subscriptions
 
