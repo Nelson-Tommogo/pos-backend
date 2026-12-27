@@ -29,8 +29,6 @@ class AuditController
         if ($actor->role === 'platform_admin') {
             if (isset($data['shop_id'])) {
                 $query->where('shop_id', $data['shop_id']);
-            } else {
-                $query->where('actor_role', 'platform_admin');
             }
         } else {
             $query->where('shop_id', $actor->shop_id);

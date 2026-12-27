@@ -13,6 +13,11 @@ class RolesController
     public function index(Request $request, Workspace $workspace)
     {
         $workspace->authorizePermission('roles.manage');
+        if ($workspace->isPlatformAdmin() && $workspace->shop === null) {
+            return response()->json(DB::table('shops')->orderBy('id')->get()->map(
+                fn (object $shop) => $this->index($request, new Workspace($request, (int) $shop->id))->getData(true),
+            ));
+        }
 
         return response()->json([
             'shop_id' => $workspace->shop,

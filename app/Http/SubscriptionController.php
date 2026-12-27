@@ -45,9 +45,19 @@ class SubscriptionController
         return response()->json($query->firstOrFail());
     }
 
-    public function status(Workspace $workspace): array
+    public function status(Request $request, Workspace $workspace): array
     {
         $workspace->authorizePermission('shop.admin');
+        if ($workspace->isPlatformAdmin() && $workspace->shop === null) {
+            return [
+                'shops' => DB::table('shops')->orderBy('id')->get()->map(
+                    fn (object $shop) => [
+                        'shop_id' => (int) $shop->id,
+                        ...$this->status($request, new Workspace($request, (int) $shop->id)),
+                    ],
+                ),
+            ];
+        }
         $subscription = $workspace->records('shop_subscriptions')->first();
 
         return [

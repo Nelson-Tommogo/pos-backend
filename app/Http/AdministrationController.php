@@ -70,7 +70,12 @@ class AdministrationController
     public function team(Workspace $workspace, ?int $id = null)
     {
         $workspace->authorizePermission('users.read');
-        $query = User::where('shop_id', $workspace->shop);
+        $query = User::query();
+        if ($workspace->shop !== null) {
+            $query->where('shop_id', $workspace->shop);
+        } elseif ($workspace->isPlatformAdmin()) {
+            $query->whereNotNull('shop_id');
+        }
         if ($workspace->user->branch_id !== null) {
             $query->where('branch_id', $workspace->user->branch_id);
         }
@@ -168,9 +173,14 @@ class AdministrationController
         return $user;
     }
 
-    public function settings(Workspace $workspace)
+    public function settings(Request $request, Workspace $workspace)
     {
         $workspace->authorizePermission('settings.read');
+        if ($workspace->isPlatformAdmin() && $workspace->shop === null) {
+            return response()->json(DB::table('shops')->orderBy('id')->get()->map(
+                fn (object $shop) => $this->settings(new Workspace($request, (int) $shop->id))->getData(true),
+            ));
+        }
         $shop = $workspace->settings();
         $shop->receipt = $this->receiptWithLogoUrl($shop->receipt);
         $shop->capabilities = $workspace->capabilities();
@@ -182,6 +192,11 @@ class AdministrationController
     public function updateCapabilities(Request $request, Workspace $workspace)
     {
         $workspace->authorizePermission('settings.manage');
+        if ($workspace->isPlatformAdmin() && $workspace->shop === null) {
+            return response()->json(DB::table('shops')->orderBy('id')->get()->map(
+                fn (object $shop) => $this->updateCapabilities($request, new Workspace($request, (int) $shop->id))->getData(true),
+            ));
+        }
         $flags = [
             'supports_weighed_items', 'supports_variants', 'supports_modifiers',
             'supports_batch_expiry', 'supports_table_orders', 'supports_recipe_deduction',
@@ -218,7 +233,7 @@ class AdministrationController
             $request->attributes->set('audit_details', ['updated_fields' => array_keys($data)]);
         }, 3);
 
-        return $this->settings($workspace);
+        return $this->settings($request, $workspace);
     }
 
     private function assertCapabilitiesCanBeDisabled(Workspace $workspace, array $data, object $settings): void
@@ -238,8 +253,17 @@ class AdministrationController
         }
     }
 
-    public function receiptSettings(Workspace $workspace)
+    public function receiptSettings(Request $request, Workspace $workspace)
     {
+        if ($workspace->isPlatformAdmin() && $workspace->shop === null) {
+            return response()->json(DB::table('shops')->orderBy('id')->get()->map(
+                fn (object $shop) => [
+                    'shop_id' => $shop->id,
+                    'receipt' => $this->receiptWithLogoUrl($shop->receipt),
+                ],
+            ));
+        }
+
         return response()->json($this->receiptWithLogoUrl($workspace->settings()->receipt));
     }
 
@@ -247,14 +271,31 @@ class AdministrationController
     {
         $workspace->authorizePermission('settings.manage');
         $receipt = $this->validateReceipt($request->all());
+        if ($workspace->isPlatformAdmin() && $workspace->shop === null) {
+            return response()->json(DB::table('shops')->orderBy('id')->get()->map(function (object $shop) use ($receipt, $request): array {
+                $workspace = new Workspace($request, (int) $shop->id);
+                $this->saveReceiptSettings($workspace, $receipt);
+
+                $updated = DB::table('shops')->where('id', $shop->id)->firstOrFail();
+
+                return ['shop_id' => $shop->id, 'receipt' => $this->receiptWithLogoUrl($updated->receipt)];
+            }));
+        }
         $this->saveReceiptSettings($workspace, $receipt);
 
-        return $this->receiptSettings($workspace);
+        return $this->receiptSettings($request, $workspace);
     }
 
     public function uploadReceiptLogo(Request $request, Workspace $workspace)
     {
         $workspace->authorizePermission('settings.manage');
+        if ($workspace->isPlatformAdmin() && $workspace->shop === null) {
+            return response()->json(DB::table('shops')->orderBy('id')->get()->map(function (object $shop) use ($request): array {
+                $response = $this->uploadReceiptLogo($request, new Workspace($request, (int) $shop->id));
+
+                return ['shop_id' => $shop->id, 'receipt' => $response->getData(true)];
+            }));
+        }
         $image = $request->validate([
             'image' => 'required|image|mimes:jpeg,png,webp|max:5120',
         ])['image'];
@@ -288,12 +329,19 @@ class AdministrationController
             throw new RuntimeException('The previous receipt logo could not be removed.');
         }
 
-        return $this->receiptSettings($workspace);
+        return $this->receiptSettings($request, $workspace);
     }
 
     public function deleteReceiptLogo(Request $request, Workspace $workspace)
     {
         $workspace->authorizePermission('settings.manage');
+        if ($workspace->isPlatformAdmin() && $workspace->shop === null) {
+            return response()->json(DB::table('shops')->orderBy('id')->get()->map(function (object $shop) use ($request): array {
+                $response = $this->deleteReceiptLogo($request, new Workspace($request, (int) $shop->id));
+
+                return ['shop_id' => $shop->id, 'receipt' => $response->getData(true)];
+            }));
+        }
         $previousPath = DB::transaction(function () use ($workspace, $request): ?string {
             $shop = DB::table('shops')->where('id', $workspace->shop)->lockForUpdate()->firstOrFail();
             $receipt = (array) json_decode($shop->receipt, true);
@@ -311,12 +359,17 @@ class AdministrationController
             throw new RuntimeException('The receipt logo could not be removed.');
         }
 
-        return $this->receiptSettings($workspace);
+        return $this->receiptSettings($request, $workspace);
     }
 
     public function updateSettings(Request $request, Workspace $workspace)
     {
         $workspace->authorizePermission('settings.manage');
+        if ($workspace->isPlatformAdmin() && $workspace->shop === null) {
+            return response()->json(DB::table('shops')->orderBy('id')->get()->map(
+                fn (object $shop) => $this->updateSettings($request, new Workspace($request, (int) $shop->id))->getData(true),
+            ));
+        }
         $data = $request->validate([
             'name' => 'sometimes|required|string|max:160',
             'currency' => 'sometimes|required|regex:/^[A-Z]{3}$/',
@@ -346,7 +399,7 @@ class AdministrationController
             }
         });
 
-        return $this->settings($workspace);
+        return $this->settings($request, $workspace);
     }
 
     private function saveReceiptSettings(Workspace $workspace, array $receipt): void

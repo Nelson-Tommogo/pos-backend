@@ -39,7 +39,10 @@ class AuditMutation
                 };
                 $branch = $data['branch_id'] ?? $request->attributes->get('audit_branch_id');
                 $details = $request->attributes->get('audit_details', []);
-                $auditShop = $request->attributes->get('audit_shop_id');
+                $auditShop = $request->attributes->get(
+                    'audit_shop_id',
+                    $request->attributes->get('active_shop_id'),
+                );
                 if (in_array($action, ['user.create', 'user.update', 'user.invite', 'shop.administrator.create'], true)) {
                     $details['assigned_role'] = $data['role'];
                 }

@@ -30,22 +30,27 @@ class Workspace
     public const METHODS = ['cash', 'mpesa', 'card', 'bank_transfer'];
 
     public User $user;
-    public int $shop;
+    public ?int $shop;
 
     public function __construct(Request $request, ?int $shopId = null)
     {
         $this->user = $request->user();
         if ($this->user->role === 'platform_admin') {
-            if ($shopId !== null) {
-                $this->shop = $shopId;
+            $selectedShop = $shopId ?? $request->input('shop_id');
+            if ($selectedShop !== null) {
+                $data = validator(['shop_id' => $selectedShop], [
+                    'shop_id' => 'required|integer|min:1|exists:shops,id',
+                ])->validate();
+                $this->shop = (int) $data['shop_id'];
+                $request->attributes->set('active_shop_id', $this->shop);
 
                 return;
             }
 
-            $data = $request->validate([
-                'shop_id' => 'required|integer|min:1|exists:shops,id',
-            ]);
-            $this->shop = (int) $data['shop_id'];
+            $this->shop = $this->shopForMutation($request);
+            if ($this->shop !== null) {
+                $request->attributes->set('active_shop_id', $this->shop);
+            }
 
             return;
         }
@@ -129,7 +134,12 @@ class Workspace
 
     public function records(string $table): Builder
     {
-        return DB::table($table)->where($table.'.shop_id', $this->shop);
+        $query = DB::table($table);
+        if ($this->shop !== null) {
+            $query->where($table.'.shop_id', $this->shop);
+        }
+
+        return $query;
     }
 
     public function operations(string $table): Builder
@@ -152,18 +162,123 @@ class Workspace
 
     public function exists(string $table)
     {
-        return Rule::exists($table, 'id')->where('shop_id', $this->shop);
+        $rule = Rule::exists($table, 'id');
+        if ($this->shop !== null) {
+            $rule->where('shop_id', $this->shop);
+        }
+
+        return $rule;
     }
 
     public function settings(): object
     {
+        if ($this->shop === null) {
+            abort(422, 'This operation requires an explicit shop context.');
+        }
+
         return DB::table('shops')->where('id', $this->shop)->first();
     }
 
     public function capabilities(): object
     {
+        if ($this->shop === null) {
+            abort(422, 'Select a shop to read its capabilities.');
+        }
         DB::table('shop_settings')->insertOrIgnore(['shop_id' => $this->shop]);
 
         return DB::table('shop_settings')->where('shop_id', $this->shop)->firstOrFail();
+    }
+
+    private function shopForMutation(Request $request): ?int
+    {
+        $route = $request->route();
+        $entities = [
+            'shop' => 'shops',
+            'branch' => 'branches',
+            'product' => 'products',
+            'customer' => 'customers',
+            'sale' => 'sales',
+            'paymentId' => 'payments',
+            'register' => 'registers',
+            'shift' => 'register_shifts',
+            'role' => 'roles',
+            'invoice' => 'subscription_invoices',
+            'attempt' => str_contains($request->path(), '/sales/payment-intents/')
+                ? 'payment_intents'
+                : 'subscription_payment_attempts',
+            'id' => $this->routeEntity($request),
+        ];
+        foreach ($route?->parameters() ?? [] as $name => $value) {
+            $entity = $entities[$name] ?? null;
+            if ($entity !== null && is_numeric($value)) {
+                $shop = DB::table($entity)->where('id', $value)->value('shop_id');
+                if ($shop !== null) {
+                    return (int) $shop;
+                }
+            }
+        }
+
+        if (in_array($request->method(), ['GET', 'HEAD', 'OPTIONS'], true)) {
+            return null;
+        }
+
+        foreach ([
+            'branch_id' => 'branches',
+            'product_id' => 'products',
+            'customer_id' => 'customers',
+            'sale_id' => 'sales',
+            'register_id' => 'registers',
+            'shift_id' => 'register_shifts',
+            'shop_id' => 'shops',
+        ] as $field => $entity) {
+            $id = $request->input($field);
+            if (is_numeric($id)) {
+                $shop = $entity === 'shops'
+                    ? DB::table('shops')->where('id', $id)->value('id')
+                    : DB::table($entity)->where('id', $id)->value('shop_id');
+                if ($shop !== null) {
+                    return (int) $shop;
+                }
+            }
+        }
+
+        if ($request->isMethod('POST') && $this->isShopOwnedCreate($request)) {
+            validator([], [
+                'shop_id' => 'required|integer|min:1|exists:shops,id',
+            ])->validate();
+        }
+
+        return null;
+    }
+
+    private function routeEntity(Request $request): ?string
+    {
+        $path = trim($request->path(), '/');
+        $parts = explode('/', $path);
+        $resource = $parts[2] ?? null;
+        if ($resource === 'billing') {
+            return match ($parts[3] ?? null) {
+                'plans' => 'subscription_plans',
+                'invoices' => 'subscription_invoices',
+                'payments' => 'subscription_payment_attempts',
+                default => null,
+            };
+        }
+
+        return match ($resource) {
+            'team', 'users' => 'users',
+            'sales', 'receipts' => 'sales',
+            'credit-customers' => 'customers',
+            default => $resource,
+        };
+    }
+
+    private function isShopOwnedCreate(Request $request): bool
+    {
+        $path = trim($request->path(), '/');
+        return preg_match(
+            '#\Aapi/v1/(branches|customers|products|suppliers|expenses|users|users/invitations|roles|tax-categories|registers|purchases|gift-cards|sales|billing/invoices|inventory/(adjustments|transfers)|(products|customers|suppliers|users)/import)\z#',
+            $path,
+        ) === 1;
     }
 }

@@ -236,6 +236,9 @@ class InventoryController
 
     private function key(Workspace $workspace, int $branch, int $product): array
     {
-        return ['shop_id' => $workspace->shop, 'branch_id' => $branch, 'product_id' => $product];
+        $shop = $workspace->shop ?? DB::table('branches')->where('id', $branch)->value('shop_id');
+        abort_if($shop === null, 404);
+
+        return ['shop_id' => (int) $shop, 'branch_id' => $branch, 'product_id' => $product];
     }
 }

@@ -22,7 +22,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 foreach (['id', 'shop', 'customer', 'invoice', 'attempt', 'branch', 'product', 'register', 'sale', 'shift', 'gift_card', 'paymentId', 'role'] as $parameter) {
-    Route::pattern($parameter, '[0-9]{1,18}');
+    Route::pattern($parameter, '[a-z0-9]{20}');
 }
 Route::pattern('clientUuid', '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}');
 
