@@ -3,6 +3,7 @@
 namespace App\Billing;
 
 use App\Http\AuditTrail;
+use App\Http\ProductUnits;
 use App\Http\SalesController;
 use App\Http\Workspace;
 use App\Models\User;
@@ -69,19 +70,28 @@ class SalePaymentIntents
                 ->whereIn('id', $products->pluck('tax_category_id')->filter()->unique())
                 ->get()->keyBy('id');
             $productQuote = [];
+            $reservedQuantities = [];
             foreach ($checkout['items'] as $item) {
                 $product = $products[$item['product_id']];
                 $category = $product->tax_category_id === null ? null : $categories[$product->tax_category_id];
+                $conversions = ProductUnits::conversions($product->unit_conversions ?? null);
+                $unit = $item['unit'] ?? $product->unit;
+                $factor = ProductUnits::factor($unit, $product->unit, $conversions, 'items');
                 $productQuote[$item['product_id']] = [
                     'name' => $product->name,
                     'sku' => $product->sku,
                     'category' => $product->category,
                     'price_minor' => (int) $product->price_minor,
                     'cost_minor' => (int) $product->cost_minor,
+                    'unit' => $product->unit,
+                    'unit_conversions' => $conversions,
                     'tax_category_id' => $category === null ? null : (int) $category->id,
                     'tax_rate_bps' => $category === null ? null : (int) $category->rate_bps,
                     'tax_pricing_mode' => $category?->pricing_mode,
                 ];
+                $reservedQuantities[$item['product_id']] = isset($item['weight'])
+                    ? $sales->weightToMilli($item['weight'])
+                    : $this->toMilli(ProductUnits::quantity($item['quantity'], $factor));
             }
             $amount = $sales->quoteAmount($workspace, $checkout['items'], (int) ($checkout['discount_minor'] ?? 0));
             if ($amount < 1) {
@@ -107,6 +117,7 @@ class SalePaymentIntents
                 'tax_bps' => (int) $shop->tax_bps,
                 'products' => $productQuote,
             ];
+            $checkout['_reserved_quantities'] = $reservedQuantities;
 
             foreach ($checkout['items'] as $item) {
                 $key = ['shop_id' => $workspace->shop, 'branch_id' => $branch, 'product_id' => $item['product_id']];
@@ -116,9 +127,10 @@ class SalePaymentIntents
                 }
                 DB::table('inventory')->insertOrIgnore($key);
                 $stock = DB::table('inventory')->where($key)->lockForUpdate()->firstOrFail();
-                $needed = isset($item['weight'])
-                    ? $sales->weightToMilli($item['weight'])
-                    : ((int) $item['quantity'] * 1000);
+                $needed = $checkout['_reserved_quantities'][$item['product_id']]
+                    ?? (isset($item['weight'])
+                        ? $sales->weightToMilli($item['weight'])
+                        : ((int) $item['quantity'] * 1000));
                 $available = $this->toMilli($stock->quantity) - $this->toMilli($stock->reserved_quantity);
                 if (! $workspace->capabilities()->allow_negative_stock && $available < $needed) {
                     throw ValidationException::withMessages(['items' => "Insufficient available stock for product {$item['product_id']}."]);
@@ -327,12 +339,21 @@ class SalePaymentIntents
             $category = $product === null || $product->tax_category_id === null
                 ? null
                 : $categories[$product->tax_category_id];
+            $conversions = $product === null ? [] : ProductUnits::conversions($product->unit_conversions ?? null);
+            $quotedConversions = $priced['unit_conversions'] ?? [];
+            $quotedUnit = $priced['unit'] ?? ($product->unit ?? 'piece');
+            if (is_array($quotedConversions)) {
+                ksort($quotedConversions);
+            }
+            ksort($conversions);
             if ($product === null || ! is_array($priced)
                 || $product->name !== ($priced['name'] ?? null)
                 || $product->sku !== ($priced['sku'] ?? null)
                 || $product->category !== ($priced['category'] ?? null)
                 || (int) $product->price_minor !== ($priced['price_minor'] ?? null)
                 || (int) $product->cost_minor !== ($priced['cost_minor'] ?? null)
+                || $product->unit !== $quotedUnit
+                || $conversions !== $quotedConversions
                 || ($category === null ? null : (int) $category->id) !== ($priced['tax_category_id'] ?? null)
                 || ($category === null ? null : (int) $category->rate_bps) !== ($priced['tax_rate_bps'] ?? null)
                 || ($category?->pricing_mode) !== ($priced['tax_pricing_mode'] ?? null)) {
@@ -408,9 +429,10 @@ class SalePaymentIntents
                 'product_id' => $item['product_id'],
             ];
             $stock = DB::table('inventory')->where($key)->lockForUpdate()->firstOrFail();
-            $needed = isset($item['weight'])
-                ? (int) round((float) $item['weight'] * 1000)
-                : ((int) $item['quantity'] * 1000);
+            $needed = $checkout['_reserved_quantities'][$item['product_id']]
+                ?? (isset($item['weight'])
+                    ? (int) round((float) $item['weight'] * 1000)
+                    : ((int) $item['quantity'] * 1000));
             if ($this->toMilli($stock->reserved_quantity) < $needed) {
                 throw new \LogicException('The payment intent reservation is inconsistent with inventory.');
             }

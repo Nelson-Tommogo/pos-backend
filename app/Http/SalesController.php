@@ -856,7 +856,7 @@ class SalesController
     {
         $checkout['method'] = 'mpesa';
         $checkout['reference'] = $reference;
-        unset($checkout['phone'], $checkout['_quote']);
+        unset($checkout['phone'], $checkout['_quote'], $checkout['_reserved_quantities']);
         $request = Request::create('/api/v1/sales/checkout', 'POST', $checkout);
         $request->setUserResolver(fn () => $user);
         $workspace = new Workspace($request);

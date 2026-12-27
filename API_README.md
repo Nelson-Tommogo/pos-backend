@@ -338,7 +338,7 @@ M-Pesa checkout uses a provider intent instead of recording an unverified `mpesa
 
 | Method | Route | Access / purpose |
 | --- | --- | --- |
-| `POST` | `/sales/payment-intents` | Sales roles; send the checkout fields (`idempotency_key`, `branch_id`, optional `shift_id`, `customer_id`, `customer`, `discount_minor`, `email_receipt`, and `items`) plus `phone`. |
+| `POST` | `/sales/payment-intents` | Sales roles; send the checkout fields (`idempotency_key`, `branch_id`, optional `shift_id`, `customer_id`, `customer`, `discount_minor`, `email_receipt`, and `items`) plus `phone`. Items accept the same package `unit` as checkout. |
 | `GET` | `/sales/payment-intents/{attempt}` | Owner, shop administrator, or platform admin read within selected shop scope. |
 | `POST` | `/sales/payment-intents/{attempt}/reconcile` | Intent owner or shop administrator; asks Daraja for authoritative status. |
 | `POST` | `/payments/mpesa/callback` | Public Daraja callback; callback contents are not trusted as settlement evidence. |

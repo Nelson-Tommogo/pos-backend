@@ -12,6 +12,7 @@ final class CheckoutBalancesTest extends PostgresCase
     private ?string $checkoutRequestId = null;
     private ?string $merchantRequestId = null;
     private string $queryResult = '0';
+    private int $expectedPushAmount = 100;
 
     protected function fakeProvider(): void
     {
@@ -19,7 +20,7 @@ final class CheckoutBalancesTest extends PostgresCase
             'https://sandbox.safaricom.co.ke/oauth/*' => Http::response(['access_token' => 'fake-token']),
             'https://sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest' => function (ClientRequest $request) {
                 $this->pushes++;
-                $this->assertSame(100, $request['Amount']);
+                $this->assertSame($this->expectedPushAmount, $request['Amount']);
                 $this->assertSame('254712345678', $request['PhoneNumber']);
                 $this->checkoutRequestId = 'pos-checkout-'.$this->pushes;
                 $this->merchantRequestId = 'pos-merchant-'.$this->pushes;
@@ -227,5 +228,41 @@ final class CheckoutBalancesTest extends PostgresCase
         $this->assertSame('review', $late['state']);
         $this->assertNull($late['sale_id']);
         $this->assertSame(0, DB::table('sales')->count());
+    }
+
+    public function testPackageIntentReservesAndReleasesTheOriginalBaseUnitQuantity(): void
+    {
+        [$admin] = $this->shop($this->platform(), 'package-provider-shop');
+        $branch = $this->branch($admin);
+        [$cashier] = $this->cashier($admin, $branch);
+        $product = $this->api(201, 'POST', 'products', [
+            'name' => 'Packaged tea',
+            'sku' => 'PROVIDER-PACKAGED-TEA',
+            'price_minor' => 10000,
+            'cost_minor' => 4000,
+            'unit_conversions' => ['dozen' => 12],
+        ], $admin)['id'];
+        $this->api(200, 'POST', 'inventory/adjustments', [
+            'branch_id' => $branch, 'product_id' => $product, 'delta' => 24, 'note' => 'Opening stock',
+        ], $admin);
+        $this->expectedPushAmount = 1200;
+        $intent = $this->api(202, 'POST', 'sales/payment-intents', [
+            'idempotency_key' => $this->key(),
+            'branch_id' => $branch,
+            'items' => [['product_id' => $product, 'quantity' => 1, 'unit' => 'dozen']],
+            'phone' => '0712345678',
+        ], $cashier);
+        $this->assertSame(120000, $intent['amount_minor']);
+        $this->assertSame(12, (int) $this->api(200, 'GET', "inventory/$branch/$product", token: $admin)['reserved_quantity']);
+
+        $this->api(200, 'PATCH', "products/$product", [
+            'unit_conversions' => ['dozen' => 24],
+        ], $admin);
+        DB::table('payment_intents')->where('id', $intent['id'])->update(['expires_at' => now()->subMinute()]);
+        $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('pos:reconcile-sale-payments'));
+        $expired = $this->api(200, 'GET', "sales/payment-intents/{$intent['id']}", token: $cashier);
+        $this->assertSame('review', $expired['state']);
+        $this->assertSame(0, (int) $this->api(200, 'GET', "inventory/$branch/$product", token: $admin)['reserved_quantity']);
+        $this->assertSame(24, (int) $this->api(200, 'GET', "inventory/$branch/$product", token: $admin)['quantity']);
     }
 }
