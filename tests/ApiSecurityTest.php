@@ -7,6 +7,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
 
 final class ApiSecurityTest extends PostgresCase
@@ -215,6 +216,51 @@ final class ApiSecurityTest extends PostgresCase
         $newToken = $this->api(200, 'POST', 'auth/login', ['email' => $email, 'password' => $newPassword])['token'];
         $this->api(200, 'POST', 'auth/logout', token: $newToken);
         $this->api(401, 'GET', 'me', token: $newToken);
+    }
+
+    public function testPasswordlessAccountCreationQueuesPasswordSetupEmails(): void
+    {
+        $platform = $this->platform();
+        $before = DB::table('jobs')->where('queue', 'mail')->count();
+        $onboarded = $this->api(201, 'POST', 'shops', [
+            'shop_name' => 'Passwordless onboarding',
+            'name' => 'Shop Administrator',
+            'email' => 'onboarded-admin@example.test',
+        ], $platform);
+        $this->assertArrayNotHasKey('password', $onboarded['administrator']);
+
+        [$admin] = $this->shop($platform, 'passwordless-staff');
+        $branch = $this->branch($admin);
+        $created = $this->api(201, 'POST', 'users', [
+            'name' => 'New Cashier',
+            'email' => 'new-cashier@example.test',
+            'role' => 'cashier',
+            'branch_id' => $branch,
+        ], $admin);
+        $this->assertArrayNotHasKey('password', $created);
+        $this->assertSame($before + 3, DB::table('jobs')->where('queue', 'mail')->count());
+
+        $user = User::where('email', 'new-cashier@example.test')->firstOrFail();
+        $this->assertNotSame('', $user->password);
+        $this->assertNotSame(self::PASSWORD, $user->password);
+
+        $this->assertSame(0, Artisan::call('queue:work', [
+            'connection' => 'database', '--queue' => 'mail', '--stop-when-empty' => true, '--sleep' => 0,
+        ]));
+        $this->assertSame(0, DB::table('failed_jobs')->count());
+        $setupEmails = Mail::mailer()->getSymfonyTransport()->messages()
+            ->filter(fn ($message) => str_starts_with($message->getOriginalMessage()->getSubject(), 'Set up your NTGlobalTechnologies POS account'));
+        $recipients = $setupEmails
+            ->flatMap(fn ($message) => $message->getEnvelope()->getRecipients())
+            ->map(fn ($recipient) => $recipient->getAddress())
+            ->sort()
+            ->values()
+            ->all();
+        $this->assertSameCanonicalizing([
+            'onboarded-admin@example.test',
+            'passwordless-staff@example.test',
+            'new-cashier@example.test',
+        ], $recipients);
     }
 
     public function testAuthThrottlingAndCorsOriginAllowlist(): void

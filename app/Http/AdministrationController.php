@@ -101,9 +101,7 @@ class AdministrationController
         $workspace->authorizePermission('users.manage');
 
         return DB::transaction(function () use ($request, $workspace) {
-            $user = $this->saveUser($workspace, $request->only('name', 'email', 'role', 'branch_id') + [
-                'password' => Str::random(48),
-            ]);
+            $user = $this->saveUser($workspace, $request->only('name', 'email', 'role', 'branch_id'));
 
             return response()->json($user, 201);
         });

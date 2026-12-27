@@ -176,7 +176,7 @@ Routes below are relative to `/api/v1`.
 | Area | Routes and input |
 | --- | --- |
 | Onboarding | `GET /shops`, `POST /shops`, and `POST /shops/{shop}/administrators` for super admins (`platform_admin`). |
-| Staff | `GET /team[/{id}]`, `GET /users[/{id}]`, `POST /users`, `PATCH /users/{id}`. User fields are `name`, `email`, `password`, `role`, and `branch_id`. Use `POST /users/invitations` with the same fields except `password` to send a password-setup link. |
+| Staff | `GET /team[/{id}]`, `GET /users[/{id}]`, `POST /users`, `PATCH /users/{id}`. Create fields are `name`, `email`, `role`, and `branch_id`; a password is generated server-side and a setup link is emailed. `PATCH` can optionally change a password. `POST /users/invitations` is an equivalent create flow. |
 | Directories | `GET /{resource}[/{id}]`, `POST /{resource}`, `PATCH /{resource}/{id}` for `branches`, `products`, `customers`, `suppliers`, and `expenses`. Lists accept `q`. Products also accept exact `barcode` lookup and expose `image_url`; stock-authorized users upload/replace images at `POST /products/{id}/image` and remove them with `DELETE` on that route. |
 | Imports | `GET /{resource}/template`, `POST /{resource}/import` for `products`, `users`, `customers`, and `suppliers`. Upload multipart field `file` as CSV or XLSX. Import reads the first worksheet, with one header row and at most 500 records and 5 MB. The entire import rolls back on a row error. |
 | Inventory | `GET /inventory` accepts `branch_id`, `product_id`, and `low_stock=1`. `GET /inventory/{branch}/{product}` reads a balance. `PUT` on that route sets `reorder_level`. Crossing from above to at/below the reorder level queues one low-stock email per authorized inventory user (shop administrators and inventory-authorized users in that branch); remaining below does not repeat the alert until stock recovers and crosses again. |
@@ -312,7 +312,7 @@ Use the registered shortcode, transaction type, and credentials for your Daraja 
 
 ## Email notifications
 
-- New shop administrators and staff receive a password-setup link. This includes shop onboarding, direct account creation, staff invitations, and user imports. Setup links use the password recovery page and expire after 60 minutes. A person can request a new link from the sign-in page.
+- New platform/shop administrators and staff receive a password-setup link. This includes the `pos:platform-admin` command, shop onboarding, direct account creation, staff invitations, and user imports. A random temporary password is generated server-side; it is never emailed or exposed through the API. Setup links use the password recovery page and expire after 60 minutes. A person can request a new link from the sign-in page.
 - Customers created manually or through import receive a welcome message when their record includes an email address.
 - To email an itemized sales receipt, send `"email_receipt": true` to `POST /sales/checkout`. Provide `customer.email` in the request or select a customer account with a saved email address. The receipt goes to the email captured on the sale. An identical checkout retry does not queue another email.
 - A low-stock alert is queued when stock crosses from above to at/below its configured reorder level. It is sent to the shop administrator(s) and the affected branch's stock-authorized roles (branch manager, store manager, and stock clerk); finance-only and sales-only users do not receive it. A continuing low balance does not create daily repeat alerts. Stock must recover above the threshold before a later crossing sends another alert.
@@ -323,7 +323,7 @@ For local development, keep `MAIL_MAILER=log` and `QUEUE_CONNECTION=sync`. Messa
 ```dotenv
 MAIL_MAILER=brevo
 MAIL_FROM_ADDRESS=pos@example.com
-MAIL_FROM_NAME="Northstar POS"
+MAIL_FROM_NAME="NTGlobalTechnologies POS"
 QUEUE_CONNECTION=database
 DB_QUEUE=default
 BREVO_SMTP_HOST=smtp-relay.brevo.com
@@ -334,6 +334,8 @@ BREVO_SMTP_KEY=your-brevo-smtp-key
 ```
 
 In Brevo, use the SMTP login and SMTP key, not an API key. Verify the sender address/domain in Brevo and configure its SPF/DKIM records before sending production mail. Store the SMTP key in the VPS secret store or protected environment file; never commit it. The example app configures Laravel's `brevo` mailer to use Brevo's SMTP relay over STARTTLS on port 587. Use `BREVO_SMTP_SCHEME=smtps` with port 465 only if that is the endpoint configured for your account.
+
+After configuring production mail, verify real delivery with `php artisan pos:mail-test recipient@example.com`. The command fails when the mailer is `log` or `array`, and reports SMTP delivery errors without printing mail credentials.
 
 Run the migrations to create the cache and queue tables, then supervise a worker:
 

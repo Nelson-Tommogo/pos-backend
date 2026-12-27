@@ -4,6 +4,7 @@ use App\Models\User;
 use App\Jobs\SendPosEmail;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Mail;
 
 Artisan::command('pos:platform-admin {email}', function (): int {
     $email = strtolower($this->argument('email'));
@@ -21,6 +22,22 @@ Artisan::command('pos:platform-admin {email}', function (): int {
 
     return 0;
 })->purpose('Create a platform administrator');
+
+Artisan::command('pos:mail-test {email}', function (): int {
+    $email = validator(['email' => $this->argument('email')], [
+        'email' => 'required|email|max:255',
+    ])->validate()['email'];
+    if (in_array(config('mail.default'), ['log', 'array'], true)) {
+        throw new \RuntimeException('Configure a real MAIL_MAILER before testing production email delivery.');
+    }
+
+    Mail::raw('NTGlobalTechnologies POS email delivery test.', function ($message) use ($email): void {
+        $message->to($email)->subject('NTGlobalTechnologies POS email test');
+    });
+    $this->info("Test email sent to {$email}.");
+
+    return 0;
+})->purpose('Send a test message using the configured mail transport');
 
 Artisan::command('pos:reconcile-subscriptions', function (): int {
     $daraja = app(\App\Billing\Daraja::class);

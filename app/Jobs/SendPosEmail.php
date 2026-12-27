@@ -90,6 +90,10 @@ class SendPosEmail implements ShouldQueue
 
     private function accountEmail(): void
     {
+        if (app()->environment('production') && in_array(config('mail.default'), ['log', 'array'], true)) {
+            throw new \RuntimeException('Account setup emails require a real production mailer; configure MAIL_MAILER and SMTP credentials.');
+        }
+
         DB::transaction(function (): void {
             $user = User::where('shop_id', $this->shop)->lockForUpdate()->find($this->record);
             if ($user !== null) {

@@ -47,8 +47,8 @@ class User extends Authenticatable
                 $minutes = config('auth.passwords.'.config('auth.defaults.passwords').'.expire');
 
                 return (new MailMessage)
-                    ->subject('Set up your Northstar POS account')
-                    ->line('An account has been created for you in Northstar POS.')
+                    ->subject('Set up your NTGlobalTechnologies POS account')
+                    ->line('An account has been created for you in NTGlobalTechnologies POS.')
                     ->action('Set your password', $url)
                     ->line("This link expires in {$minutes} minutes. You can request a new link from the sign-in page.");
             }

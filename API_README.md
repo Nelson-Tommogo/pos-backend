@@ -23,7 +23,7 @@ The local API base URL is:
 http://127.0.0.1:8000/api/v1
 ```
 
-The root page at `http://127.0.0.1:8000/` displays `NTGlobalTechnologies POS Server is running.` The health check is `http://127.0.0.1:8000/up`. Database seeding does not create sample users or business records. Create a platform administrator with `php artisan pos:platform-admin admin@example.com`; the command prompts for a password. Then create shops and users through the API.
+The root page at `http://127.0.0.1:8000/` displays `NTGlobalTechnologies POS Server is running.` The health check is `http://127.0.0.1:8000/up`. Database seeding does not create sample users or business records. Create a platform administrator with `php artisan pos:platform-admin admin@example.com`; the command queues a password-setup email. Then create shops and users through the API.
 
 Role and branch permissions are enforced by the API independently of frontend navigation. Business administrators can access their whole shop; managers and other staff are restricted to their assigned branch for operational records and only to the API areas granted to their role. Platform-only endpoints require a platform admin. Use `GET /me` to select role-aware frontend navigation; a hidden frontend screen is not a substitute for API authorization.
 
@@ -180,8 +180,8 @@ Login returns an envelope whose `data` is `{ "user": { ... }, "token": "..." }`.
 | Method | Route | Access | Request / purpose |
 | --- | --- | --- | --- |
 | `GET` | `/shops` | `platform_admin` | List shops. |
-| `POST` | `/shops` | `platform_admin` | `{ "shop_name": "...", "name": "...", "email": "...", "password": "..." }`; creates a shop and administrator. |
-| `POST` | `/shops/{shop}/administrators` | `platform_admin` | `{ "name": "...", "email": "...", "password": "..." }`; adds an administrator to that shop. |
+| `POST` | `/shops` | `platform_admin` | `{ "shop_name": "...", "name": "...", "email": "..." }`; creates a shop and administrator, then queues an account setup email. |
+| `POST` | `/shops/{shop}/administrators` | `platform_admin` | `{ "name": "...", "email": "..." }`; adds an administrator and queues an account setup email. |
 | `GET` | `/settings` | Managers/admin | Read shop settings and capability flags. |
 | `PUT` | `/settings` | Shop administrator | Update capability booleans and optional `currency`, `timezone`, or `receipt_footer_text`. Existing products prevent disabling capabilities they use. |
 | `PATCH` | `/settings` | Shop administrator | Update any supplied `name`, three-letter uppercase `currency`, `tax_bps` (0–10000), or `receipt` fields. Currency can only change before monetary records exist. |
@@ -194,11 +194,13 @@ Login returns an envelope whose `data` is `{ "user": { ... }, "token": "..." }`.
 | `PATCH` | `/preferences` | Authenticated shop user | Update the current user's preferences. |
 | `GET` | `/team` or `/team/{id}` | Shop administrator, branch/store manager | List staff or get one staff member. |
 | `GET` | `/users` or `/users/{id}` | Shop administrator, branch/store manager | Staff listing aliases. |
-| `POST` | `/users` | Shop administrator | `{ "name": "...", "email": "...", "password": "...", "role": "...", "branch_id": 1 }` |
-| `PATCH` | `/users/{id}` | Shop administrator | Update supplied user fields: `name`, `email`, `password`, `role`, `branch_id`. |
-| `POST` | `/users/invitations` | Shop administrator | `{ "name": "...", "email": "...", "role": "...", "branch_id": 1 }`; sends account setup email. |
+| `POST` | `/users` | Shop administrator | `{ "name": "...", "email": "...", "role": "...", "branch_id": "<branch-id>" }`; password is generated server-side and an account setup email is queued. |
+| `PATCH` | `/users/{id}` | Shop administrator | Update supplied user fields: `name`, `email`, optional `password`, `role`, `branch_id`. |
+| `POST` | `/users/invitations` | Shop administrator | `{ "name": "...", "email": "...", "role": "...", "branch_id": "<branch-id>" }`; creates the account and queues an account setup email. |
 
-Available built-in shop roles: `administrator`, `branch_manager`, `store_manager`, `cashier`, `teller`, `accountant`, `stock_clerk`. Business-scoped roles have no branch assignment; branch-scoped roles require one. Shop users are scoped from their signed-in account and must not send a `shop_id` to access another tenant. Platform admins must send `shop_id` to select the shop for each shop-scoped request.
+Available built-in shop roles: `administrator`, `branch_manager`, `store_manager`, `cashier`, `teller`, `accountant`, `stock_clerk`. Business-scoped roles have no branch assignment; branch-scoped roles require one. Shop users are scoped from their signed-in account and must not send a `shop_id` to access another tenant. Platform-admin reads aggregate across shops unless a `shop_id` is supplied; creates that need a shop require an explicit target.
+
+All new user accounts receive a one-time password-setup link by email. The backend generates a long random temporary password, stores only its hash, and never emails that password. The recipient chooses their own password using the link; no password field is required in create requests or user-import templates. The setup message is delivered asynchronously on the `mail` queue, so production must have the Brevo SMTP credentials configured and a running queue worker (`php artisan queue:work database --queue=mail,default --sleep=2 --tries=3 --timeout=30`). Check failed deliveries with `php artisan queue:failed`.
 
 ### Role-based access control
 
